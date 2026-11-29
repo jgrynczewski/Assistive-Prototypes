@@ -1,0 +1,220 @@
+# -*- coding: utf-8 -*-
+# Testy lokalnego analityka (petla P3.3). Offline, bez dockera i bez sieci.
+# Uruchomienie: python3 ablelab/test_analityk.py  (dziala tez pod python2.7).
+
+from __future__ import print_function
+
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import analityk as A
+
+
+class TestOkno(unittest.TestCase):
+    def test_pierwszy_raz_domyslne_okno(self):
+        cfg = dict(A.DEFAULTS)
+        now = datetime(2026, 11, 29, 12, 0, 0)
+        od, delta = A.okno_od({"ostatni_czas": None}, cfg, now)
+        self.assertAlmostEqual(delta, 18.0)
+        self.assertEqual(od, now - timedelta(hours=18))
+
+    def test_ze_stanu_liczy_delte(self):
+        cfg = dict(A.DEFAULTS)
+        now = datetime(2026, 11, 29, 12, 0, 0)
+        stan = {"ostatni_czas": "2026-11-29 09:00:00"}
+        od, delta = A.okno_od(stan, cfg, now)
+        self.assertAlmostEqual(delta, 3.0, places=3)
+
+    def test_ogranicza_do_max(self):
+        cfg = dict(A.DEFAULTS)
+        now = datetime(2026, 11, 29, 12, 0, 0)
+        stan = {"ostatni_czas": "2026-01-01 00:00:00"}
+        od, delta = A.okno_od(stan, cfg, now)
+        self.assertAlmostEqual(delta, float(cfg["MAX_OKNO_H"]))
+
+
+class TestLogAP(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def test_filtruje_poziom_i_czas(self):
+        p = os.path.join(self.d, "wicero.log")
+        f = open(p, "w")
+        f.write("2026-11-29 10:00:00 INFO zwykla linia\n")
+        f.write("2026-11-29 10:05:00 ERROR cos sie zepsulo\n")
+        f.write("2026-11-29 08:00:00 ERROR stare, poza oknem\n")
+        f.write("2026-11-29 10:06:00 WARNING uwaga\n")
+        f.write("nie pasuje do formatu\n")
+        f.close()
+        od = datetime(2026, 11, 29, 9, 0, 0)
+        wynik = A.czytaj_log_ap(p, od)
+        poziomy = [w[1] for w in wynik]
+        self.assertEqual(poziomy, ["ERROR", "WARNING"])  # INFO i stary ERROR odpadaja
+
+    def test_brak_pliku_nie_wywala(self):
+        self.assertEqual(A.czytaj_log_ap(os.path.join(self.d, "x.log"),
+                                         datetime(2000, 1, 1)), [])
+
+
+class TestAnonimizacja(unittest.TestCase):
+    def test_wymazuje_dane_osobowe(self):
+        imiona = set(["jan", "kowalski"])
+        t = "user jan kowalski mail a@b.com link http://x/y?id=5YB2QtY6 id abcdef123456"
+        out = A.anonimizuj(t, imiona)
+        self.assertNotIn("a@b.com", out)
+        self.assertIn("<email>", out)
+        self.assertNotIn("abcdef123456", out)
+        self.assertNotIn("?id=", out)        # query uciete
+        self.assertIn("<osoba>", out)
+
+    def test_id_rozmowy(self):
+        out = A.anonimizuj("rozmowa 20261128-211400-72e3 wroc", set())
+        self.assertIn("<id-rozmowy>", out)
+        self.assertNotIn("20261128-211400", out)
+
+    def test_podpis_grupuje_rozne_liczby(self):
+        a = A.podpis("Error code 404 at 12:00", set())
+        b = A.podpis("Error code 500 at 13:30", set())
+        self.assertEqual(a, b)
+
+    def test_slownik_bierze_imie_mail_pomija_opis(self):
+        d = tempfile.mkdtemp()
+        try:
+            p = os.path.join(d, "osoby.json")
+            f = open(p, "w")
+            f.write(
+                '{"uzytkownik":"Radoslaw",'
+                '"osoby":[{"imie":"Jan Kowalski","email":"jan@x.pl",'
+                '"kto":"brat","opis":"Nie lubi dlugich filmow"}]}'
+            )
+            f.close()
+            terminy = A.zbuduj_slownik_imion(d)
+            self.assertIn("Jan Kowalski", terminy)
+            self.assertIn("Kowalski", terminy)
+            self.assertIn("jan@x.pl", terminy)
+            self.assertIn("Radoslaw", terminy)
+            self.assertNotIn("Nie", terminy)          # slowo z opisu NIE trafia
+            self.assertNotIn("brat", terminy)         # pole kto pomijane
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+class TestGrupowanie(unittest.TestCase):
+    def test_grupuje_i_liczy(self):
+        zd = [
+            ("wicero.log", "ERROR", "Error code 404 at 12:00"),
+            ("wicero.log", "ERROR", "Error code 500 at 13:00"),
+            ("gra.log", "ERROR", "HTTP 409 Nie ma do czego wrocic"),
+        ]
+        grupy = A.grupuj(zd, set(), 1)
+        self.assertEqual(len(grupy), 2)
+        self.assertEqual(grupy[0]["liczba"], 2)      # najliczniejsza pierwsza
+
+    def test_prog_odcina(self):
+        zd = [("a", "WARNING", "pojedyncze ostrzezenie")]
+        self.assertEqual(A.grupuj(zd, set(), 2), [])
+
+    def test_powtorki_zliczaja_dni(self):
+        zd = [("gra.log", "ERROR", "HTTP 409 cos")]
+        stan = {"podpisy": {}}
+        g1 = A.oznacz_powtorki(A.grupuj(zd, set(), 1), stan, "2026-11-28")
+        self.assertEqual(g1[0]["dni"], 1)
+        g2 = A.oznacz_powtorki(A.grupuj(zd, set(), 1), stan, "2026-11-29")
+        self.assertEqual(g2[0]["dni"], 2)
+
+
+class TestDocker(unittest.TestCase):
+    def test_filtruje_bledy(self):
+        def fake(k, since):
+            return "normalna linia\nboom ERROR tak\nTraceback (most recent call last)\n"
+        linie = A.czytaj_docker("x", 1.0, uruchom=fake)
+        self.assertEqual(len(linie), 2)
+
+    def test_awaria_dockera_pusto(self):
+        def fake(k, since):
+            raise OSError("brak docker")
+        self.assertEqual(A.czytaj_docker("x", 1.0, uruchom=fake), [])
+
+
+class TestKoszty(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def test_sumuje_w_oknie(self):
+        p = os.path.join(self.d, "koszty.jsonl")
+        f = open(p, "w")
+        f.write('{"czas":"2026-11-29T10:00:00.000+00:00","model":"opus","usd":0.1}\n')
+        f.write('{"czas":"2026-11-29T10:05:00.000+00:00","model":"opus","usd":0.2}\n')
+        f.write('{"czas":"2020-01-01T00:00:00.000+00:00","model":"opus","usd":9.9}\n')
+        f.close()
+        wg, suma = A.czytaj_koszty(p, datetime(2026, 11, 29, 9, 0, 0))
+        self.assertAlmostEqual(suma, 0.3, places=6)
+        self.assertAlmostEqual(wg["opus"], 0.3, places=6)
+
+
+class TestZgloszenie(unittest.TestCase):
+    def test_marker_i_label(self):
+        p = A.zbuduj_zgloszenie("skrot tu", "- cos", False, "2026-11-29")
+        self.assertIn("z:radek", p["labels"])
+        self.assertIn('"rodzaj": "radek-log"', p["body"])
+        self.assertIn("heurystyka", p["body"])
+
+
+class TestKolejka(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def test_enqueue_tworzy_plik(self):
+        cfg = dict(A.DEFAULTS)
+        cfg["STAN_DIR"] = self.d
+        sc = A.do_kolejki(cfg, {"title": "t", "body": "b", "labels": ["z:radek"]})
+        self.assertTrue(os.path.isfile(sc))
+
+
+class TestDryRun(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+        for k in list(os.environ.keys()):
+            if k.startswith("ABLELAB_"):
+                del os.environ[k]
+
+    def test_dry_run_nie_pisze_stanu_ani_kolejki(self):
+        ap_dir = os.path.join(self.d, "ap")
+        dane_dir = os.path.join(self.d, "dane")
+        stan_dir = os.path.join(self.d, "stan")
+        os.makedirs(ap_dir)
+        os.makedirs(dane_dir)
+        f = open(os.path.join(ap_dir, "wicero.log"), "w")
+        f.write("2026-11-29 10:00:00 ERROR cos sie zepsulo przy wysylce\n")
+        f.close()
+        os.environ["ABLELAB_AP_DIR"] = ap_dir
+        os.environ["ABLELAB_DANE_DIR"] = dane_dir
+        os.environ["ABLELAB_STAN_DIR"] = stan_dir
+        os.environ["ABLELAB_KONTENERY"] = ""        # bez dockera
+        os.environ["ABLELAB_KLUCZ_API_FILE"] = os.path.join(self.d, "brak-klucza")
+        os.environ["ABLELAB_TOKEN_FILE"] = os.path.join(self.d, "brak-tokenu")
+        rc = A.main(["--dry-run", "--no-ai"])
+        self.assertEqual(rc, 0)
+        self.assertFalse(os.path.exists(os.path.join(stan_dir, "analityk_stan.json")))
+        self.assertFalse(os.path.isdir(os.path.join(stan_dir, "kolejka")))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

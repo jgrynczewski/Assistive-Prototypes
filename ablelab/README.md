@@ -1,4 +1,8 @@
-# ablelab — auto-aktualizacja na starcie (pętla pracy, P3.1)
+# ablelab — narzędzia pętli pracy na komputerze Radka
+
+Dwa narzędzia „ostatniej mili" pętli (etap 3): `aktualizuj.sh` (auto-aktualizacja na starcie, P3.1) i `analityk.py` (lokalny analityk logów, P3.3).
+
+## aktualizuj.sh — auto-aktualizacja na starcie (P3.1)
 
 Wątek: [`ablelab-plany/watki/petla-pracy.md`](https://github.com/jgrynczewski/ablelab-plany/blob/main/watki/petla-pracy.md), etap 3.
 
@@ -35,3 +39,37 @@ Opcjonalnie: konfiguracja w `/etc/ablelab/aktualizacja.conf` (patrz `aktualizacj
   ```
   Robi `git fetch` i wypisuje, co *zostałoby* zaktualizowane.
 - **Cofnięcie (P3.2):** na gałęzi próbnej celowo zepsuta wersja (np. błąd składni w AP albo padający Kompan) — sprawdzić, że skrypt wykrywa i wraca do starej wersji, a Radek dostaje zgłoszenie.
+
+## analityk.py — lokalny analityk logów (P3.3)
+
+`analityk.py` (python3, składnia zgodna z python2) czyta logi z ostatniego okna czasowego, wyciąga **tylko sygnały techniczne** (błędy, ostrzeżenia, koszty), **anonimizuje** je i składa jeden wniosek, który trafia jako zgłoszenie `z:radek` do `ablelab-plany`. Nocny analityk pętli czyta je jak każde inne zgłoszenie.
+
+**Prywatność:** nic z treści rozmów ani maili nie opuszcza komputera. Zbierane są wyłącznie linie poziomu WARNING/ERROR/CRITICAL i podsumowanie kosztów; e-maile, adresy URL z parametrami, identyfikatory rozmów oraz imiona i adresy z `osoby.json` (pola `imie`/`email`) są wymazywane. Pola opisowe (`opis`, `kto`) nie są używane do słownika, żeby nie ciąć pospolitych słów.
+
+### Co robi
+1. Okno czasowe z `~/.ablelab/analityk_stan.json` (od ostatniego uruchomienia; pierwszy raz ~18 h, z ograniczeniem do 48 h).
+2. Zbiera: błędy/ostrzeżenia z logów AP (`wicero.log`, `gra.log`, `iot.log`), błędy z `docker logs --since` (Kompan, kreator, rysownik, serwer gier), sumę kosztów z `koszty.jsonl`.
+3. Anonimizuje i grupuje w „podpisy" (bez czasów/liczb/id), licząc wystąpienia i „powtarza się od N dni".
+4. Wniosek: z osobnym kluczem API doprecyzowuje go AI (tani model, limit po stronie właściciela); bez klucza/offline — wniosek heurystyczny.
+5. Wysyłka `z:radek` przez REST (bez `gh`, token `/etc/ablelab/token`). Bez sieci/tokenu payload ląduje w `~/.ablelab/kolejka/` i idzie przy następnym uruchomieniu.
+
+Konfiguracja: `/etc/ablelab/analityk.conf` (patrz `analityk.conf.example`).
+
+### Wdrożenie (właściciel)
+- Osobny **klucz API z własnym limitem** w `/etc/ablelab/klucz-api` (żeby lokalny analityk nie zużywał limitu pętli).
+- Wywołanie **w tle** na początku `start_pisak.sh` (żeby nie opóźniać startu AP), np.:
+  ```sh
+  ( python3 "$HOME/Assistive-Prototypes/ablelab/analityk.py" >/dev/null 2>&1 & )
+  ```
+
+### Testy
+- **Na sucho (bezpieczne, nic nie zmienia, nie wysyła):**
+  ```sh
+  python3 ablelab/analityk.py --dry-run --no-ai
+  ```
+  Wypisuje skrót i treść zgłoszenia, które *zostałoby* wysłane.
+- **Jednostkowe (offline, bez dockera i sieci):**
+  ```sh
+  python3 ablelab/test_analityk.py
+  ```
+  Działają też pod `python2.7` (zgodność składni z testem dymnym updatera).

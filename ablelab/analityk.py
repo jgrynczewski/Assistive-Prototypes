@@ -52,6 +52,7 @@ DEFAULTS = {
     "MIN_OKNO_H": "0.5",     # dolne ograniczenie
     "MAX_OKNO_H": "48",      # gorne ograniczenie
     "PROG_BLEDU": "1",       # ile wystapien, zeby grupa trafila do wniosku
+    "WYLACZ_FILE": "/etc/ablelab/analityk.off",   # jest ten plik => analityk nie dziala
     "TOKEN_FILE": "/etc/ablelab/token",
     "KLUCZ_API_FILE": "/etc/ablelab/klucz-api",
     "ISSUE_REPO": "jgrynczewski/ablelab-plany",
@@ -570,6 +571,12 @@ def main(argv):
 
     def log(msg):
         print(msg)
+
+    # wylacznik: Radek/wlasciciel moze wylaczyc temat jednym plikiem
+    wyl = cfg.get("WYLACZ_FILE")
+    if wyl and os.path.isfile(wyl):
+        log("Analityk wylaczony (plik {0}) - koncze.".format(wyl))
+        return 0
 
     now = teraz()
     dzis = now.strftime("%Y-%m-%d")

@@ -21,6 +21,10 @@
 # Ile wystapien, zeby grupa bledow trafila do wniosku
 # PROG_BLEDU=1
 
+# Wylacznik tematu: gdy ten plik istnieje, analityk nic nie robi (cicho konczy).
+# Zeby wylaczyc:  sudo touch /etc/ablelab/analityk.off
+# WYLACZ_FILE=/etc/ablelab/analityk.off
+
 # Zgloszenie do ablelab-plany (bez tokenu: payload laduje w kolejce STAN_DIR/kolejka)
 # TOKEN_FILE=/etc/ablelab/token
 # ISSUE_REPO=jgrynczewski/ablelab-plany

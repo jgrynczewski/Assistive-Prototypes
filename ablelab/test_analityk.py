@@ -215,6 +215,20 @@ class TestDryRun(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(stan_dir, "analityk_stan.json")))
         self.assertFalse(os.path.isdir(os.path.join(stan_dir, "kolejka")))
 
+    def test_wylacznik_konczy_bez_dzialania(self):
+        stan_dir = os.path.join(self.d, "stan")
+        off = os.path.join(self.d, "analityk.off")
+        f = open(off, "w")
+        f.write("wylaczone")
+        f.close()
+        os.environ["ABLELAB_STAN_DIR"] = stan_dir
+        os.environ["ABLELAB_WYLACZ_FILE"] = off
+        os.environ["ABLELAB_TOKEN_FILE"] = os.path.join(self.d, "brak")
+        os.environ["ABLELAB_KLUCZ_API_FILE"] = os.path.join(self.d, "brak")
+        rc = A.main([])                       # nawet bez --dry-run nic nie robi
+        self.assertEqual(rc, 0)
+        self.assertFalse(os.path.exists(stan_dir))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

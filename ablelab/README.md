@@ -61,6 +61,7 @@ Konfiguracja: `/etc/ablelab/analityk.conf` (patrz `analityk.conf.example`).
   ```sh
   ( python3 "$HOME/Assistive-Prototypes/ablelab/analityk.py" >/dev/null 2>&1 & )
   ```
+- **Wyłączenie tematu (P3.4):** `sudo touch /etc/ablelab/analityk.off` — analityk cicho kończy, nic nie czyta ani nie wysyła. Usunięcie pliku włącza z powrotem.
 
 ### Testy
 - **Na sucho (bezpieczne, nic nie zmienia, nie wysyła):**

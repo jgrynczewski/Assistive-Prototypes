@@ -191,8 +191,18 @@ fi
 
 # 5. testy dymne
 bledy=""
-if ! ( cd "$AP_DIR" && python -m compileall -q . >/dev/null 2>&1 ); then
-    bledy="AP nie kompiluje sie"
+# AP: kompilujemy tylko pliki, ktore ta aktualizacja zmienila (plus ap.py i
+# reader.py dla pewnosci). NIE cale repo - sa w nim pliki py3 / w budowie
+# (np. controllers/tv/base.py, modules/unipress_client.py), ktore pod
+# python2 sie nie kompiluja, a AP ich nie uzywa.
+if [ "$ap_stan" = update ] && [ -n "$AP_OLD" ]; then
+    zmienione=$( cd "$AP_DIR" && git diff --name-only "$AP_OLD" HEAD -- '*.py' 2>/dev/null )
+    for f in ap.py reader.py $zmienione; do
+        [ -f "$AP_DIR/$f" ] || continue
+        if ! ( cd "$AP_DIR" && python -m py_compile "$f" >/dev/null 2>&1 ); then
+            bledy="AP: plik $f nie kompiluje sie"; break
+        fi
+    done
 fi
 if [ -z "$bledy" ] && [ "$APGRA_UPDATED" = 1 ]; then
     i=0; ok=0

@@ -1,0 +1,655 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+# Lokalny analityk na komputerze Radka (petla pracy, P3.3).
+#
+# Czyta logi z ostatniego okna czasowego (AP: wicero/gra/iot.log, kontenery
+# ap-gra przez `docker logs`, koszty z dane-kompan/koszty.jsonl), wyciaga TYLKO
+# sygnaly techniczne (bledy, ostrzezenia, koszty), ANONIMIZUJE (nic z tresci
+# rozmow/maili nie opuszcza komputera), grupuje w podpisy, i sklada jeden
+# wniosek. Z osobnym kluczem API wniosek doprecyzowuje AI; bez klucza/offline -
+# wniosek heurystyczny. Wysylka: zgloszenie `z:radek` w ablelab-plany (REST,
+# bez gh). Bez sieci/tokenu payload laduje w kolejce i idzie przy nastepnym
+# uruchomieniu.
+#
+# Uruchamiany python3, ale skladnia jest zgodna z python2 - inaczej test dymny
+# updatera (py2 `py_compile` na zmienionych plikach) cofnalby aktualizacje,
+# ktora ten plik wnosi. Wiec: bez f-stringow, adnotacji typow, yield from itp.
+#
+# Zero zaleznosci (tylko stdlib), jak petla.py.
+
+from __future__ import print_function
+
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import datetime, timedelta
+
+try:                                   # python3
+    from urllib.request import Request, urlopen
+    from urllib.error import URLError
+except ImportError:                    # python2 (tylko gdyby; normalnie py3)
+    from urllib2 import Request, urlopen, URLError
+
+try:                                   # w py2 json zwraca unicode, w py3 str
+    STR_TYPES = (str, unicode)
+except NameError:
+    STR_TYPES = (str,)
+
+
+# --- konfiguracja (domyslne wartosci pasuja do komputera Radka) --------------
+
+HOME = os.path.expanduser("~")
+
+DEFAULTS = {
+    "AP_DIR": os.path.join(HOME, "Assistive-Prototypes"),
+    "DANE_DIR": os.path.join(HOME, "ap-gra", "dane-kompan"),
+    "STAN_DIR": os.path.join(HOME, ".ablelab"),
+    "AP_LOGS": "wicero.log,gra.log,iot.log",
+    "KONTENERY": "ap-gra-kompan,ap-gra-kreator,ap-gra-rysownik,unipress-game-server-1",
+    "OKNO_H": "18",          # domyslne okno przy pierwszym uruchomieniu / dlugiej przerwie
+    "MIN_OKNO_H": "0.5",     # dolne ograniczenie
+    "MAX_OKNO_H": "48",      # gorne ograniczenie
+    "PROG_BLEDU": "1",       # ile wystapien, zeby grupa trafila do wniosku
+    "WYLACZ_FILE": "/etc/ablelab/analityk.off",   # jest ten plik => analityk nie dziala
+    "TOKEN_FILE": "/etc/ablelab/token",
+    "KLUCZ_API_FILE": "/etc/ablelab/klucz-api",
+    "ISSUE_REPO": "jgrynczewski/ablelab-plany",
+    "MODEL": "claude-haiku-5-5",   # tanie triazowanie; limit po stronie wlasciciela
+}
+
+
+def wczytaj_konfiguracje():
+    cfg = dict(DEFAULTS)
+    sciezka = os.environ.get("ABLELAB_ANALITYK_CONF", "/etc/ablelab/analityk.conf")
+    if os.path.isfile(sciezka):
+        try:
+            f = open(sciezka)
+            try:
+                for linia in f:
+                    linia = linia.strip()
+                    if not linia or linia.startswith("#") or "=" not in linia:
+                        continue
+                    k, v = linia.split("=", 1)
+                    cfg[k.strip()] = v.strip()
+            finally:
+                f.close()
+        except (IOError, OSError):
+            pass
+    # nadpisania ze srodowiska (wygodne w testach)
+    for k in list(cfg.keys()):
+        if ("ABLELAB_" + k) in os.environ:
+            cfg[k] = os.environ["ABLELAB_" + k]
+    return cfg
+
+
+# --- czas i stan -------------------------------------------------------------
+
+LOG_RE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s+([A-Z]+)\s+(.*)$"
+)
+LOG_TS_FMT = "%Y-%m-%d %H:%M:%S"
+
+
+def teraz():
+    return datetime.now()
+
+
+def wczytaj_stan(stan_dir):
+    sciezka = os.path.join(stan_dir, "analityk_stan.json")
+    if os.path.isfile(sciezka):
+        try:
+            f = open(sciezka)
+            try:
+                return json.load(f)
+            finally:
+                f.close()
+        except (IOError, OSError, ValueError):
+            pass
+    return {"ostatni_czas": None, "podpisy": {}}
+
+
+def zapisz_stan(stan_dir, stan):
+    try:
+        if not os.path.isdir(stan_dir):
+            os.makedirs(stan_dir)
+    except OSError:
+        pass
+    sciezka = os.path.join(stan_dir, "analityk_stan.json")
+    tmp = sciezka + ".tmp"
+    f = open(tmp, "w")
+    try:
+        json.dump(stan, f, ensure_ascii=False, indent=2)
+    finally:
+        f.close()
+    os.rename(tmp, sciezka)
+
+
+def okno_od(stan, cfg, now):
+    """Zwraca (od_dt, delta_h): poczatek okna i jego dlugosc w godzinach."""
+    okno = float(cfg["OKNO_H"])
+    min_h = float(cfg["MIN_OKNO_H"])
+    max_h = float(cfg["MAX_OKNO_H"])
+    ostatni = stan.get("ostatni_czas")
+    if ostatni:
+        try:
+            od = datetime.strptime(ostatni, LOG_TS_FMT)
+            delta_h = (now - od).total_seconds() / 3600.0
+            if delta_h < min_h:
+                delta_h = min_h
+            if delta_h > max_h:
+                delta_h = max_h
+            return now - timedelta(hours=delta_h), delta_h
+        except ValueError:
+            pass
+    return now - timedelta(hours=okno), okno
+
+
+# --- anonimizacja ------------------------------------------------------------
+
+EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+URL_RE = re.compile(r"https?://[^\s\"'<>]+")
+# dlugie identyfikatory: hex/alfanumeryczne >=12 znakow, id rozmow 20261128-...
+ID_RE = re.compile(r"\b[0-9A-Za-z]{12,}\b")
+ROZMOWA_ID_RE = re.compile(r"\b\d{8}-\d{6}-[0-9a-f]{3,}\b")
+NUM_RE = re.compile(r"\d+")
+
+
+# Pola, ktorych WARTOSCI to dane osobowe do wymazania. Wolny tekst (opis, kto,
+# wiadomosci) swiadomie pomijamy - inaczej wymazywalibysmy pospolite slowa z
+# opisow (np. "Nie") i zaciemniali tresc bledow.
+POLA_OSOBOWE = set([
+    "imie", u"imię", "name", "nazwa", "uzytkownik", u"użytkownik",
+    "email", "mail", "adres", "osoba",
+])
+
+
+def _dodaj_termin(terminy, wartosc):
+    wartosc = (wartosc or "").strip()
+    if len(wartosc) >= 3:
+        terminy.add(wartosc)                       # cale (np. "jan kowalski", email)
+        for kawalek in re.split(r"[\s,;]+", wartosc):
+            kawalek = kawalek.strip()
+            if len(kawalek) >= 3:
+                terminy.add(kawalek)               # i pojedyncze slowa imienia
+
+
+def zbuduj_slownik_imion(dane_dir):
+    """Zbiera imiona/adresy z osoby.json (tylko pola osobowe). Nie wypisuje wartosci."""
+    terminy = set()
+    sciezka = os.path.join(dane_dir, "osoby.json")
+    if not os.path.isfile(sciezka):
+        return terminy
+    try:
+        f = open(sciezka, encoding="utf-8")
+    except TypeError:                  # py2 open bez encoding
+        f = open(sciezka)
+    try:
+        try:
+            dane = json.load(f)
+        except ValueError:
+            return terminy
+    finally:
+        f.close()
+
+    def zbierz(x, klucz_rodzica):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                zbierz(v, k)
+        elif isinstance(x, list):
+            for v in x:
+                zbierz(v, klucz_rodzica)
+        elif isinstance(x, STR_TYPES):
+            if klucz_rodzica and klucz_rodzica.lower() in POLA_OSOBOWE:
+                _dodaj_termin(terminy, x)
+
+    zbierz(dane, None)
+    return terminy
+
+
+def anonimizuj(tekst, imiona):
+    """Wymazuje dane osobowe z pojedynczego fragmentu tekstu."""
+    if not tekst:
+        return tekst
+    t = EMAIL_RE.sub("<email>", tekst)
+    t = URL_RE.sub(lambda m: _url_bez_parametrow(m.group(0)), t)
+    t = ROZMOWA_ID_RE.sub("<id-rozmowy>", t)
+    # imiona/adresy z osoby.json (najdluzsze najpierw, zeby nie ciac kawalkow)
+    for term in sorted(imiona, key=len, reverse=True):
+        if term and term.lower() in t.lower():
+            t = re.sub(re.escape(term), "<osoba>", t, flags=re.IGNORECASE)
+    t = ID_RE.sub("<id>", t)
+    return t
+
+
+def _url_bez_parametrow(url):
+    # zostawiamy sciezke API (diagnostyczna), tniemy query (moze miec id osob)
+    return url.split("?", 1)[0]
+
+
+def podpis(tekst, imiona):
+    """Normalizuje tresc bledu do klucza grupowania (bez czasow/liczb/id)."""
+    t = anonimizuj(tekst, imiona)
+    t = NUM_RE.sub("#", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    return t[:200]
+
+
+# --- zbieranie sygnalow ------------------------------------------------------
+
+POZIOMY = ("WARNING", "ERROR", "CRITICAL")
+DOCKER_BLAD_RE = re.compile(
+    r"(ERROR|CRITICAL|Traceback|Exception|HTTP 5\d\d|\bError\b)", re.IGNORECASE
+)
+
+
+def czytaj_log_ap(sciezka, od_dt):
+    """Zwraca liste (dt, poziom, tresc) z poziomow WARNING+ po od_dt."""
+    wynik = []
+    if not os.path.isfile(sciezka):
+        return wynik
+    try:
+        f = open(sciezka, "rb")
+    except (IOError, OSError):
+        return wynik
+    try:
+        for surowa in f:
+            try:
+                linia = surowa.decode("utf-8", "replace").rstrip("\n")
+            except AttributeError:
+                linia = surowa.rstrip("\n")
+            m = LOG_RE.match(linia)
+            if not m:
+                continue
+            poziom = m.group(2)
+            if poziom not in POZIOMY:
+                continue
+            try:
+                dt = datetime.strptime(m.group(1), LOG_TS_FMT)
+            except ValueError:
+                continue
+            if dt < od_dt:
+                continue
+            wynik.append((dt, poziom, m.group(3)))
+    finally:
+        f.close()
+    return wynik
+
+
+def czytaj_docker(kontener, delta_h, uruchom=None):
+    """Zwraca liste linii z bledami z `docker logs --since`. `uruchom` do testow."""
+    if uruchom is None:
+        uruchom = _docker_logs
+    minut = max(1, int(delta_h * 60))
+    try:
+        tekst = uruchom(kontener, "{0}m".format(minut))
+    except Exception:
+        return []
+    linie = []
+    for linia in tekst.splitlines():
+        if DOCKER_BLAD_RE.search(linia):
+            linie.append(linia.strip())
+    return linie
+
+
+def _docker_logs(kontener, since):
+    p = subprocess.Popen(
+        ["docker", "logs", "--since", since, kontener],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )
+    out, _ = p.communicate()
+    if isinstance(out, bytes):
+        out = out.decode("utf-8", "replace")
+    return out
+
+
+def czytaj_koszty(sciezka, od_dt):
+    """Sumuje usd wg modelu po od_dt. czas w ISO (UTC). Zwraca (dict, suma)."""
+    wg_modelu = {}
+    suma = 0.0
+    if not os.path.isfile(sciezka):
+        return wg_modelu, suma
+    od_naiwny = od_dt                 # porownujemy na naiwnym lokalnym przyblizeniu
+    try:
+        f = open(sciezka, "rb")
+    except (IOError, OSError):
+        return wg_modelu, suma
+    try:
+        for surowa in f:
+            try:
+                linia = surowa.decode("utf-8", "replace").strip()
+            except AttributeError:
+                linia = surowa.strip()
+            if not linia:
+                continue
+            try:
+                rek = json.loads(linia)
+            except ValueError:
+                continue
+            czas = rek.get("czas")
+            usd = rek.get("usd")
+            if czas is None or usd is None:
+                continue
+            dt = _parsuj_iso(czas)
+            if dt is not None and dt < od_naiwny:
+                continue
+            model = rek.get("model", "?")
+            wg_modelu[model] = wg_modelu.get(model, 0.0) + float(usd)
+            suma += float(usd)
+    finally:
+        f.close()
+    return wg_modelu, suma
+
+
+def _parsuj_iso(s):
+    """Tolerancyjny parser ISO -> naiwny datetime (odcina strefe)."""
+    s = s.strip()
+    s = re.sub(r"(\+\d{2}:?\d{2}|Z)$", "", s)   # odetnij strefe
+    for fmt in ("%Y-%m-%dT%H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S",
+                "%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return datetime.strptime(s, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+# --- skrot + dedup -----------------------------------------------------------
+
+def grupuj(zdarzenia, imiona, prog):
+    """zdarzenia: lista (zrodlo, poziom, tresc) -> lista grup posortowana malejaco."""
+    grupy = {}
+    for zrodlo, poziom, tresc in zdarzenia:
+        klucz = (zrodlo, poziom, podpis(tresc, imiona))
+        g = grupy.get(klucz)
+        if g is None:
+            g = {"zrodlo": zrodlo, "poziom": poziom, "podpis": klucz[2],
+                 "liczba": 0, "przyklad": anonimizuj(tresc, imiona)}
+            grupy[klucz] = g
+        g["liczba"] += 1
+    lista = list(grupy.values())
+    lista.sort(key=lambda g: g["liczba"], reverse=True)
+    return [g for g in lista if g["liczba"] >= prog]
+
+
+def oznacz_powtorki(grupy, stan, dzis):
+    """Dopisuje 'dni' (ile dni z rzedu widziany podpis) na podstawie stanu."""
+    historia = stan.get("podpisy", {})
+    nowa = {}
+    for g in grupy:
+        klucz = g["zrodlo"] + "|" + g["poziom"] + "|" + g["podpis"]
+        wpis = historia.get(klucz, {"dni": 0, "ostatni_dzien": None})
+        if wpis.get("ostatni_dzien") != dzis:
+            wpis = {"dni": wpis.get("dni", 0) + 1, "ostatni_dzien": dzis}
+        g["dni"] = wpis["dni"]
+        nowa[klucz] = wpis
+    stan["podpisy"] = nowa
+    return grupy
+
+
+# --- wniosek -----------------------------------------------------------------
+
+def zbuduj_skrot(grupy, koszty_modelu, koszty_suma, delta_h):
+    linie = []
+    linie.append("Okno: ostatnie {0:.1f} h.".format(delta_h))
+    if grupy:
+        linie.append("")
+        linie.append("Grupy bledow/ostrzezen (malejaco):")
+        for g in grupy:
+            powt = ""
+            if g.get("dni", 0) > 1:
+                powt = " [powtarza sie {0}. dzien]".format(g["dni"])
+            linie.append("- {0} x{1} ({2}){3}: {4}".format(
+                g["poziom"], g["liczba"], g["zrodlo"], powt, g["przyklad"][:300]))
+    else:
+        linie.append("Brak bledow i ostrzezen w oknie.")
+    if koszty_suma > 0:
+        linie.append("")
+        czesci = ", ".join(
+            "{0}={1:.3f}".format(m, v) for m, v in sorted(koszty_modelu.items()))
+        linie.append("Koszt AI w oknie: {0:.3f} USD ({1}).".format(koszty_suma, czesci))
+    return "\n".join(linie)
+
+
+def wniosek_heurystyczny(grupy):
+    """Bez AI: krotkie propozycje na podstawie grup."""
+    prop = []
+    for g in grupy[:3]:
+        prop.append("- Zbadac: {0} ({1} x{2}) - {3}".format(
+            g["podpis"][:120], g["zrodlo"], g["liczba"], g["poziom"]))
+    if not prop:
+        return "Brak sygnalow wymagajacych uwagi."
+    return "\n".join(prop)
+
+
+def wniosek_ai(skrot, cfg):
+    """Opcjonalnie: AI doprecyzowuje. Zwraca tekst albo None (gdy brak klucza/blad)."""
+    plik = cfg.get("KLUCZ_API_FILE")
+    if not plik or not os.path.isfile(plik):
+        return None
+    try:
+        f = open(plik)
+        try:
+            klucz = f.read().strip()
+        finally:
+            f.close()
+    except (IOError, OSError):
+        return None
+    if not klucz:
+        return None
+    system = (
+        "Jestes analitykiem technicznym. Dostajesz zanonimizowany skrot logow "
+        "z komputera osoby korzystajacej z aplikacji wspomagajacej komunikacje. "
+        "Wskaz maksymalnie 3 najwazniejsze rzeczy do sprawdzenia lub poprawienia, "
+        "po polsku, zwiezle, kazda jako jedno zdanie zaczynajace sie od '- '. "
+        "Nie wymyslaj danych, opieraj sie tylko na skrocie."
+    )
+    body = json.dumps({
+        "model": cfg.get("MODEL", "claude-haiku-5-5"),
+        "max_tokens": 700,
+        "system": system,
+        "messages": [{"role": "user", "content": skrot}],
+    }).encode("utf-8")
+    req = Request(
+        "https://api.anthropic.com/v1/messages",
+        data=body,
+        headers={
+            "x-api-key": klucz,
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json",
+            "user-agent": "ablelab-analityk",
+        },
+    )
+    try:
+        odp = urlopen(req, timeout=30)
+        tresc = odp.read()
+        if isinstance(tresc, bytes):
+            tresc = tresc.decode("utf-8", "replace")
+        dane = json.loads(tresc)
+        czesci = dane.get("content", [])
+        teksty = [c.get("text", "") for c in czesci if c.get("type") == "text"]
+        wynik = "\n".join(t for t in teksty if t).strip()
+        return wynik or None
+    except (URLError, ValueError, KeyError):
+        return None
+
+
+def zbuduj_zgloszenie(skrot, propozycje, zrodlo_ai, dzis):
+    tytul = "Z komputera Radka: log z {0}".format(dzis)
+    naglowek_prop = "Propozycje (AI)" if zrodlo_ai else "Propozycje (heurystyka)"
+    body = (
+        "Automatyczny wniosek z logow komputera Radka. Dane osobowe wymazane.\n\n"
+        "## Skrot\n\n```\n{0}\n```\n\n"
+        "## {1}\n\n{2}\n\n"
+        "<!-- petla: {{\"rodzaj\": \"radek-log\"}} -->"
+    ).format(skrot, naglowek_prop, propozycje)
+    return {"title": tytul, "body": body, "labels": ["z:radek"]}
+
+
+# --- wysylka + kolejka -------------------------------------------------------
+
+def kolejka_dir(cfg):
+    return os.path.join(cfg["STAN_DIR"], "kolejka")
+
+
+def do_kolejki(cfg, payload):
+    d = kolejka_dir(cfg)
+    try:
+        if not os.path.isdir(d):
+            os.makedirs(d)
+    except OSError:
+        pass
+    nazwa = "zgl-{0}.json".format(datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
+    sciezka = os.path.join(d, nazwa)
+    f = open(sciezka, "w")
+    try:
+        json.dump(payload, f, ensure_ascii=False)
+    finally:
+        f.close()
+    return sciezka
+
+
+def wyslij_rest(cfg, payload, token):
+    body = json.dumps(payload).encode("utf-8")
+    req = Request(
+        "https://api.github.com/repos/{0}/issues".format(cfg["ISSUE_REPO"]),
+        data=body,
+        headers={
+            "Authorization": "token {0}".format(token),
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "ablelab-analityk",
+        },
+    )
+    odp = urlopen(req, timeout=20)
+    odp.read()
+
+
+def wczytaj_token(cfg):
+    plik = cfg.get("TOKEN_FILE")
+    if not plik or not os.path.isfile(plik):
+        return None
+    try:
+        f = open(plik)
+        try:
+            return f.read().strip() or None
+        finally:
+            f.close()
+    except (IOError, OSError):
+        return None
+
+
+def oproznij_kolejke(cfg, token, log):
+    d = kolejka_dir(cfg)
+    if not os.path.isdir(d):
+        return
+    import glob
+    for sciezka in sorted(glob.glob(os.path.join(d, "zgl-*.json"))):
+        try:
+            f = open(sciezka)
+            try:
+                payload = json.load(f)
+            finally:
+                f.close()
+        except (IOError, OSError, ValueError):
+            continue
+        try:
+            wyslij_rest(cfg, payload, token)
+            os.remove(sciezka)
+            log("Z kolejki wyslano: " + os.path.basename(sciezka))
+        except (URLError, OSError):
+            log("Kolejka: nadal brak polaczenia, zostawiam.")
+            return
+
+
+# --- przebieg ----------------------------------------------------------------
+
+def main(argv):
+    dry = "--dry-run" in argv
+    bez_ai = "--no-ai" in argv
+    cfg = wczytaj_konfiguracje()
+
+    def log(msg):
+        print(msg)
+
+    # wylacznik: Radek/wlasciciel moze wylaczyc temat jednym plikiem
+    wyl = cfg.get("WYLACZ_FILE")
+    if wyl and os.path.isfile(wyl):
+        log("Analityk wylaczony (plik {0}) - koncze.".format(wyl))
+        return 0
+
+    now = teraz()
+    dzis = now.strftime("%Y-%m-%d")
+    stan = wczytaj_stan(cfg["STAN_DIR"])
+    od_dt, delta_h = okno_od(stan, cfg, now)
+
+    imiona = zbuduj_slownik_imion(cfg["DANE_DIR"])
+
+    zdarzenia = []
+    # AP logi
+    for nazwa in cfg["AP_LOGS"].split(","):
+        nazwa = nazwa.strip()
+        if not nazwa:
+            continue
+        sciezka = os.path.join(cfg["AP_DIR"], nazwa)
+        for dt, poziom, tresc in czytaj_log_ap(sciezka, od_dt):
+            zdarzenia.append((nazwa, poziom, tresc))
+    # kontenery
+    for kont in cfg["KONTENERY"].split(","):
+        kont = kont.strip()
+        if not kont:
+            continue
+        for linia in czytaj_docker(kont, delta_h):
+            zdarzenia.append((kont, "ERROR", linia))
+    # koszty
+    koszty_modelu, koszty_suma = czytaj_koszty(
+        os.path.join(cfg["DANE_DIR"], "koszty.jsonl"), od_dt)
+
+    prog = int(float(cfg["PROG_BLEDU"]))
+    grupy = grupuj(zdarzenia, imiona, prog)
+    grupy = oznacz_powtorki(grupy, stan, dzis)
+
+    skrot = zbuduj_skrot(grupy, koszty_modelu, koszty_suma, delta_h)
+
+    propozycje = None
+    zrodlo_ai = False
+    if not bez_ai:
+        propozycje = wniosek_ai(skrot, cfg)
+        zrodlo_ai = propozycje is not None
+    if propozycje is None:
+        propozycje = wniosek_heurystyczny(grupy)
+
+    payload = zbuduj_zgloszenie(skrot, propozycje, zrodlo_ai, dzis)
+
+    if dry:
+        log("=== DRY-RUN: zdarzen={0}, grup={1} ===".format(len(zdarzenia), len(grupy)))
+        log("TYTUL: " + payload["title"])
+        log("LABELS: " + ", ".join(payload["labels"]))
+        log("--- BODY ---")
+        log(payload["body"])
+        log("=== DRY-RUN: nic nie wyslano, stan niezmieniony ===")
+        return 0
+
+    token = wczytaj_token(cfg)
+    if token:
+        oproznij_kolejke(cfg, token, log)
+    wyslane = False
+    if token:
+        try:
+            wyslij_rest(cfg, payload, token)
+            wyslane = True
+            log("Zgloszenie wyslane.")
+        except (URLError, OSError):
+            log("Brak polaczenia/blad wysylki - do kolejki.")
+    if not wyslane:
+        sc = do_kolejki(cfg, payload)
+        log("Zapisano w kolejce: " + sc)
+
+    # zapis stanu dopiero po udanym przebiegu
+    stan["ostatni_czas"] = now.strftime(LOG_TS_FMT)
+    zapisz_stan(cfg["STAN_DIR"], stan)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

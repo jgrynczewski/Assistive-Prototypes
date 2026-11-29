@@ -1,0 +1,218 @@
+#!/bin/sh
+# Krok auto-aktualizacji na starcie komputera Radka (petla pracy, P3.1).
+#
+# Wola go start_pisak.sh na samym poczatku, PRZED startem AP i gier:
+#   timeout 180 sh "$HOME/Assistive-Prototypes/ablelab/aktualizuj.sh" || true
+#
+# Co robi, gdy na main czeka nowa (scalona przez wlasciciela) wersja:
+#   1. czeka na siec,          4. przebudowa obrazu ap-gra i restart kontenerow,
+#   2. kopia danych Kompana,   5. testy dymne (AP: kompilacja; ap-gra: health),
+#   3. git merge --ff-only,    6. przy bledzie: cofniecie do poprzedniej wersji.
+# Wynik idzie do logu, a gdy jest token - jako zgloszenie w ablelab-plany.
+#
+# Zasady: nic nie blokuje startu (zawsze konczy sie exit 0), zmiany uzytkownika
+# sa poza gitem (parameters.local, P3.0), a przy jakimkolwiek bledzie wraca
+# sprawdzona, stara wersja.
+
+set -u
+
+# --- re-exec z kopii: aktualizacja AP nie zmieni skryptu w trakcie dzialania ---
+if [ -z "${ABLELAB_REEXEC:-}" ]; then
+    tmp=$(mktemp /tmp/ablelab-aktualizuj.XXXXXX) || exit 0
+    if cp "$0" "$tmp"; then
+        ABLELAB_REEXEC=1; export ABLELAB_REEXEC
+        sh "$tmp" "$@"; rc=$?
+        rm -f "$tmp"
+        exit $rc
+    fi
+    rm -f "$tmp" 2>/dev/null
+    exit 0
+fi
+
+# --- konfiguracja (domyslne wartosci, nadpisywane przez plik konf.) ---
+CONF="${ABLELAB_CONF:-/etc/ablelab/aktualizacja.conf}"
+[ -f "$CONF" ] && . "$CONF"
+
+: "${BRANCH:=main}"
+: "${AP_DIR:=$HOME/Assistive-Prototypes}"
+: "${APGRA_DIR:=$HOME/ap-gra}"
+: "${DANE_DIR:=$HOME/ap-gra/dane-kompan}"
+: "${KOPIE_DIR:=$HOME/kopie-kompan}"
+: "${LOG:=$HOME/.ablelab/aktualizacja.log}"
+: "${NET_TIMEOUT:=30}"
+: "${KOMPAN_HEALTH:=http://127.0.0.1:8768/v1/kompan/health}"
+: "${KREATOR_HEALTH:=http://127.0.0.1:8767/v1/kreator/health}"
+: "${TOKEN_FILE:=/etc/ablelab/token}"
+: "${ISSUE_REPO:=jgrynczewski/ablelab-plany}"
+
+DRYRUN=0
+[ "${1:-}" = "--dry-run" ] && DRYRUN=1
+
+mkdir -p "$(dirname "$LOG")" 2>/dev/null
+log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >>"$LOG" 2>/dev/null; echo "$*"; }
+say() { command -v milena_say >/dev/null 2>&1 && milena_say "$1" >/dev/null 2>&1 & }
+
+# stan do raportu i cofania
+AP_OLD=""; APGRA_OLD=""; APGRA_UPDATED=0; BACKUP=""
+
+# --- pomocnicze -------------------------------------------------------------
+
+# Czy repo ma nowa wersje na origin/BRANCH, ktora da sie zaciagnac ff-only?
+# Echuje: "none" | "update" | "dirty" | "diverged" | "error"
+stan_repo() {
+    dir="$1"
+    [ -d "$dir/.git" ] || { echo error; return; }
+    ( cd "$dir" || exit 1
+      [ -n "$(git status --porcelain)" ] && { echo dirty; exit 0; }
+      git fetch --quiet origin "$BRANCH" 2>/dev/null || { echo error; exit 0; }
+      local_sha=$(git rev-parse HEAD 2>/dev/null)
+      remote_sha=$(git rev-parse "origin/$BRANCH" 2>/dev/null)
+      [ -z "$remote_sha" ] && { echo error; exit 0; }
+      [ "$local_sha" = "$remote_sha" ] && { echo none; exit 0; }
+      if git merge-base --is-ancestor HEAD "origin/$BRANCH" 2>/dev/null; then
+          echo update
+      else
+          echo diverged
+      fi )
+}
+
+krotki_sha() { ( cd "$1" && git rev-parse --short HEAD 2>/dev/null ); }
+
+# Cofniecie do stanu sprzed aktualizacji i odtworzenie starego kontenera.
+cofnij() {
+    log "COFAM do poprzedniej wersji."
+    [ -n "$AP_OLD" ]    && ( cd "$AP_DIR"    && git reset --hard "$AP_OLD"    >/dev/null 2>&1 )
+    [ -n "$APGRA_OLD" ] && ( cd "$APGRA_DIR" && git reset --hard "$APGRA_OLD" >/dev/null 2>&1 )
+    if [ "$APGRA_UPDATED" = 1 ]; then
+        ( cd "$APGRA_DIR" && docker compose build ap-gra >/dev/null 2>&1 && docker compose up -d >/dev/null 2>&1 )
+    fi
+}
+
+# Zgloszenie o wyniku: zawsze do logu, a gdy jest token - do ablelab-plany.
+raport() {
+    tytul="$1"; tresc="$2"
+    log "WYNIK: $tytul"
+    [ -f "$TOKEN_FILE" ] || return 0
+    token=$(cat "$TOKEN_FILE" 2>/dev/null)
+    [ -n "$token" ] || return 0
+    body=$(printf '%s\n\n<!-- petla: {"rodzaj": "wydanie"} -->' "$tresc")
+    # REST (bez gh): utworz zgloszenie z etykietami z:radek i (gdy blad) czeka-na-ciebie.
+    # Token idzie przez srodowisko, nie przez argumenty (nie widac go w ps).
+    GH_BOT_TOKEN="$token" python3 - "$ISSUE_REPO" "$tytul" "$body" "$3" <<'PY' 2>/dev/null || true
+import json,os,sys,urllib.request
+token=os.environ["GH_BOT_TOKEN"]
+repo,title,body,labels=sys.argv[1:5]
+data=json.dumps({"title":title,"body":body,"labels":labels.split(",")}).encode()
+req=urllib.request.Request("https://api.github.com/repos/%s/issues"%repo,data=data,
+    headers={"Authorization":"token %s"%token,"Accept":"application/vnd.github+json",
+             "User-Agent":"ablelab-aktualizacja"})
+urllib.request.urlopen(req,timeout=20).read()
+PY
+}
+
+# --- start ------------------------------------------------------------------
+
+# 1. siec
+if ! nm-online -q -t "$NET_TIMEOUT" >/dev/null 2>&1; then
+    log "Brak sieci po ${NET_TIMEOUT}s - start bez aktualizacji."
+    exit 0
+fi
+
+ap_stan=$(stan_repo "$AP_DIR")
+apgra_stan=$(stan_repo "$APGRA_DIR")
+log "Stan: AP=$ap_stan ap-gra=$apgra_stan"
+
+# ostrzezenia o lokalnych zmianach / rozjezdzie (nie przerywamy, pomijamy repo)
+for pair in "AP:$ap_stan" "ap-gra:$apgra_stan"; do
+    name=${pair%%:*}; st=${pair#*:}
+    case "$st" in
+        dirty)    log "UWAGA: $name ma lokalne zmiany - pomijam (zostaje stara wersja)." ;;
+        diverged) log "UWAGA: $name rozjechane z origin/$BRANCH - pomijam." ;;
+        error)    log "UWAGA: $name - blad sprawdzania (np. brak sieci) - pomijam." ;;
+    esac
+done
+
+# czy jest cokolwiek do zrobienia?
+if [ "$ap_stan" != update ] && [ "$apgra_stan" != update ]; then
+    log "Nic do aktualizacji."
+    exit 0
+fi
+
+if [ "$DRYRUN" = 1 ]; then
+    [ "$ap_stan" = update ]    && log "DRY-RUN: AP     $(krotki_sha "$AP_DIR") -> $(cd "$AP_DIR" && git rev-parse --short origin/$BRANCH)"
+    [ "$apgra_stan" = update ] && log "DRY-RUN: ap-gra $(krotki_sha "$APGRA_DIR") -> $(cd "$APGRA_DIR" && git rev-parse --short origin/$BRANCH)"
+    log "DRY-RUN: koniec, nic nie zmieniono."
+    exit 0
+fi
+
+say "Instaluje nowosci. Chwileczke."
+
+# 2. kopia danych Kompana
+if [ -d "$DANE_DIR" ]; then
+    mkdir -p "$KOPIE_DIR" 2>/dev/null
+    BACKUP="$KOPIE_DIR/dane-kompan-$(date '+%Y-%m-%d-%H%M').tgz"
+    if tar czf "$BACKUP" -C "$(dirname "$DANE_DIR")" "$(basename "$DANE_DIR")" 2>/dev/null; then
+        log "Kopia danych: $BACKUP"
+    else
+        log "BLAD kopii danych - przerywam, nie aktualizuje."
+        raport "Aktualizacja nieudana: kopia danych" "Nie udalo sie zrobic kopii dane-kompan, aktualizacja wstrzymana. Zostala stara wersja." "z:radek,czeka-na-ciebie"
+        exit 0
+    fi
+fi
+
+# 3. zapamietaj stare wersje i zrob ff-merge
+[ "$ap_stan" = update ]    && AP_OLD=$(cd "$AP_DIR" && git rev-parse HEAD)
+[ "$apgra_stan" = update ] && APGRA_OLD=$(cd "$APGRA_DIR" && git rev-parse HEAD)
+
+if [ "$ap_stan" = update ]; then
+    if ! ( cd "$AP_DIR" && git merge --ff-only "origin/$BRANCH" >/dev/null 2>&1 ); then
+        log "BLAD: AP merge --ff-only"; cofnij
+        raport "Aktualizacja nieudana: AP merge" "git merge --ff-only AP nie przeszedl. Cofnieto do poprzedniej wersji." "z:radek,czeka-na-ciebie"
+        exit 0
+    fi
+fi
+if [ "$apgra_stan" = update ]; then
+    if ! ( cd "$APGRA_DIR" && git merge --ff-only "origin/$BRANCH" >/dev/null 2>&1 ); then
+        log "BLAD: ap-gra merge --ff-only"; cofnij
+        raport "Aktualizacja nieudana: ap-gra merge" "git merge --ff-only ap-gra nie przeszedl. Cofnieto." "z:radek,czeka-na-ciebie"
+        exit 0
+    fi
+    APGRA_UPDATED=1
+fi
+
+# 4. przebudowa obrazu ap-gra i restart kontenerow (gdy ap-gra sie zmienil)
+if [ "$APGRA_UPDATED" = 1 ]; then
+    if ! ( cd "$APGRA_DIR" && docker compose build ap-gra >/dev/null 2>&1 && docker compose up -d >/dev/null 2>&1 ); then
+        log "BLAD: ap-gra build/up"; cofnij
+        raport "Aktualizacja nieudana: ap-gra build" "Przebudowa obrazu ap-gra albo restart kontenerow nie przeszly. Cofnieto." "z:radek,czeka-na-ciebie"
+        exit 0
+    fi
+fi
+
+# 5. testy dymne
+bledy=""
+if ! ( cd "$AP_DIR" && python -m compileall -q . >/dev/null 2>&1 ); then
+    bledy="AP nie kompiluje sie"
+fi
+if [ -z "$bledy" ] && [ "$APGRA_UPDATED" = 1 ]; then
+    i=0; ok=0
+    while [ "$i" -lt 15 ]; do
+        if curl -fsS --max-time 5 "$KOMPAN_HEALTH" >/dev/null 2>&1; then ok=1; break; fi
+        i=$((i+1)); sleep 2
+    done
+    [ "$ok" = 1 ] || bledy="Kompan nie odpowiada na $KOMPAN_HEALTH"
+fi
+
+if [ -n "$bledy" ]; then
+    log "BLAD testu dymnego: $bledy"; cofnij
+    raport "Aktualizacja nieudana: test dymny" "Po aktualizacji test dymny nie przeszedl ($bledy). Cofnieto do poprzedniej, sprawdzonej wersji." "z:radek,czeka-na-ciebie"
+    exit 0
+fi
+
+# 6. sukces
+opis="Zainstalowano nowa wersje przy starcie."
+[ -n "$AP_OLD" ]    && opis="$opis AP: $(echo "$AP_OLD" | cut -c1-7) -> $(krotki_sha "$AP_DIR")."
+[ -n "$APGRA_OLD" ] && opis="$opis ap-gra: $(echo "$APGRA_OLD" | cut -c1-7) -> $(krotki_sha "$APGRA_DIR")."
+log "OK: $opis"
+raport "Aktualizacja u Radka OK" "$opis" "z:radek"
+exit 0

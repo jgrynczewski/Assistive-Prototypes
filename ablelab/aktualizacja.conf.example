@@ -1,0 +1,23 @@
+# Konfiguracja kroku auto-aktualizacji (petla P3.1).
+# Opcjonalna: domyslne wartosci w aktualizuj.sh pasuja do komputera Radka.
+# Zeby nadpisac, skopiuj do /etc/ablelab/aktualizacja.conf i odkomentuj.
+
+# Galaz, z ktorej bierzemy wydania (scalone przez wlasciciela)
+# BRANCH=main
+
+# Katalogi repozytoriow i danych
+# AP_DIR=$HOME/Assistive-Prototypes
+# APGRA_DIR=$HOME/ap-gra
+# DANE_DIR=$HOME/ap-gra/dane-kompan
+# KOPIE_DIR=$HOME/kopie-kompan
+# LOG=$HOME/.ablelab/aktualizacja.log
+
+# Czekanie na siec (sekundy) i adresy testow dymnych
+# NET_TIMEOUT=30
+# KOMPAN_HEALTH=http://127.0.0.1:8768/v1/kompan/health
+# KREATOR_HEALTH=http://127.0.0.1:8767/v1/kreator/health
+
+# Zgloszenie o wyniku do ablelab-plany (opcjonalne; bez tokenu tylko log lokalny).
+# Token bota (waski, tylko Issues) w pliku:
+# TOKEN_FILE=/etc/ablelab/token
+# ISSUE_REPO=jgrynczewski/ablelab-plany

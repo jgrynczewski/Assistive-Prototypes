@@ -4,7 +4,7 @@
 .wicero_token
 *.*~
 .m3u
-parameters 
+parameters.local
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

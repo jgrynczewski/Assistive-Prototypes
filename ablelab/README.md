@@ -10,7 +10,7 @@ Wątek: [`ablelab-plany/watki/petla-pracy.md`](https://github.com/jgrynczewski/a
 2. Sprawdza AP i ap-gra: czy na `origin/main` jest nowsza wersja, którą da się zaciągnąć `--ff-only`. Lokalne zmiany albo rozjazd → pomija repo (zostaje stara wersja), zapisuje ostrzeżenie.
 3. Jeśli jest aktualizacja: mówi „Instaluję nowości", robi **kopię `dane-kompan`** (`~/kopie-kompan/`), `git merge --ff-only`.
 4. Gdy zmienił się ap-gra: przebudowa obrazu (`docker compose build ap-gra`) i restart kontenerów (`docker compose up -d`).
-5. **Testy dymne:** AP kompiluje się (`python -m compileall`), Kompan odpowiada na `/v1/kompan/health`.
+5. **Testy dymne:** pliki AP zmienione przez tę aktualizację się kompilują (`python -m py_compile`, nie całe repo — są w nim pliki py3/w budowie, których AP nie używa), Kompan odpowiada na `/v1/kompan/health`.
 6. **Przy każdym błędzie: cofnięcie** do poprzedniej wersji (`git reset --hard` + odbudowa starego obrazu) i zgłoszenie.
 
 Zawsze kończy się `exit 0` — nic nie blokuje startu. Zmiany ustawień użytkownika są poza gitem (`parameters.local`, P3.0), więc `--ff-only` się nie wywraca.

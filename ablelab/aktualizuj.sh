@@ -95,7 +95,8 @@ raport() {
     [ -f "$TOKEN_FILE" ] || return 0
     token=$(cat "$TOKEN_FILE" 2>/dev/null)
     [ -n "$token" ] || return 0
-    body=$(printf '%s\n\n<!-- petla: {"rodzaj": "wydanie"} -->' "$tresc")
+    # Posted from the owner's account, so the body starts with who wrote it.
+    body=$(printf '**[Aktualizacja]** %s\n\n<!-- petla: {"rodzaj": "wydanie"} -->' "$tresc")
     # REST (bez gh): utworz zgloszenie z etykietami z:radek i (gdy blad) czeka-na-ciebie.
     # Token idzie przez srodowisko, nie przez argumenty (nie widac go w ps).
     GH_BOT_TOKEN="$token" python3 - "$ISSUE_REPO" "$tytul" "$body" "$3" <<'PY' 2>/dev/null || true

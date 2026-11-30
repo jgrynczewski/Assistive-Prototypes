@@ -169,6 +169,7 @@ class TestZgloszenie(unittest.TestCase):
         self.assertIn("z:radek", p["labels"])
         self.assertIn('"rodzaj": "radek-log"', p["body"])
         self.assertIn("heurystyka", p["body"])
+        self.assertTrue(p["body"].startswith("**[Analityk lokalny]** "))  # author label first
 
 
 class TestKolejka(unittest.TestCase):

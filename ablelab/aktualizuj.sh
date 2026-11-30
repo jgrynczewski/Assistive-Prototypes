@@ -1,5 +1,5 @@
 #!/bin/sh
-# Krok auto-aktualizacji na starcie komputera Radka (petla pracy, P3.1).
+# Krok auto-aktualizacji na starcie komputera uzytkownika (petla pracy, P3.1).
 #
 # Wola go start_pisak.sh na samym poczatku, PRZED startem AP i gier:
 #   timeout 180 sh "$HOME/Assistive-Prototypes/ablelab/aktualizuj.sh" || true
@@ -8,7 +8,7 @@
 #   1. czeka na siec,          4. przebudowa obrazu ap-gra i restart kontenerow,
 #   2. kopia danych Kompana,   5. testy dymne (AP: kompilacja; ap-gra: health),
 #   3. git merge --ff-only,    6. przy bledzie: cofniecie do poprzedniej wersji.
-# Wynik idzie do logu, a gdy jest token - jako zgloszenie w ablelab-plany.
+# Wynik idzie do logu. Only a failure is also filed as an issue in ablelab-plany (when a token exists).
 #
 # Zasady: nic nie blokuje startu (zawsze konczy sie exit 0), zmiany uzytkownika
 # sa poza gitem (parameters.local, P3.0), a przy jakimkolwiek bledzie wraca
@@ -224,5 +224,7 @@ opis="Zainstalowano nowa wersje przy starcie."
 [ -n "$AP_OLD" ]    && opis="$opis AP: $(echo "$AP_OLD" | cut -c1-7) -> $(krotki_sha "$AP_DIR")."
 [ -n "$APGRA_OLD" ] && opis="$opis ap-gra: $(echo "$APGRA_OLD" | cut -c1-7) -> $(krotki_sha "$APGRA_DIR")."
 log "OK: $opis"
-raport "Aktualizacja u Radka OK" "$opis" "z:radek"
+# Success stays in the local log only: every issue becomes a proposal in the work
+# loop, so only failures (raport above) are filed.
+log "WYNIK: Aktualizacja OK"
 exit 0

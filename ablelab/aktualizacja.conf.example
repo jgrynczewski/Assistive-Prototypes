@@ -1,5 +1,5 @@
 # Konfiguracja kroku auto-aktualizacji (petla P3.1).
-# Opcjonalna: domyslne wartosci w aktualizuj.sh pasuja do komputera Radka.
+# Opcjonalna: domyslne wartosci w aktualizuj.sh pasuja do komputera uzytkownika.
 # Zeby nadpisac, skopiuj do /etc/ablelab/aktualizacja.conf i odkomentuj.
 
 # Galaz, z ktorej bierzemy wydania (scalone przez wlasciciela)

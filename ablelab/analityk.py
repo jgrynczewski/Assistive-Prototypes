@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-# Lokalny analityk na komputerze Radka (petla pracy, P3.3).
+# Lokalny analityk na komputerze uzytkownika (petla pracy, P3.3).
 #
 # Czyta logi z ostatniego okna czasowego (AP: wicero/gra/iot.log, kontenery
 # ap-gra przez `docker logs`, koszty z dane-kompan/koszty.jsonl), wyciaga TYLKO
@@ -38,7 +38,7 @@ except NameError:
     STR_TYPES = (str,)
 
 
-# --- konfiguracja (domyslne wartosci pasuja do komputera Radka) --------------
+# --- konfiguracja (domyslne wartosci pasuja do komputera uzytkownika) --------------
 
 HOME = os.path.expanduser("~")
 
@@ -476,10 +476,10 @@ def wniosek_ai(skrot, cfg):
 
 
 def zbuduj_zgloszenie(skrot, propozycje, zrodlo_ai, dzis):
-    tytul = "Z komputera Radka: log z {0}".format(dzis)
+    tytul = "Z komputera uzytkownika: log z {0}".format(dzis)
     naglowek_prop = "Propozycje (AI)" if zrodlo_ai else "Propozycje (heurystyka)"
     body = (
-        "Automatyczny wniosek z logow komputera Radka. Dane osobowe wymazane.\n\n"
+        "Automatyczny wniosek z logow komputera uzytkownika. Dane osobowe wymazane.\n\n"
         "## Skrot\n\n```\n{0}\n```\n\n"
         "## {1}\n\n{2}\n\n"
         "<!-- petla: {{\"rodzaj\": \"radek-log\"}} -->"
@@ -572,7 +572,7 @@ def main(argv):
     def log(msg):
         print(msg)
 
-    # wylacznik: Radek/wlasciciel moze wylaczyc temat jednym plikiem
+    # wylacznik: uzytkownik/wlasciciel moze wylaczyc temat jednym plikiem
     wyl = cfg.get("WYLACZ_FILE")
     if wyl and os.path.isfile(wyl):
         log("Analityk wylaczony (plik {0}) - koncze.".format(wyl))
@@ -610,6 +610,19 @@ def main(argv):
     grupy = oznacz_powtorki(grupy, stan, dzis)
 
     skrot = zbuduj_skrot(grupy, koszty_modelu, koszty_suma, delta_h)
+
+    # A clean window is not news: every issue becomes a proposal in the work loop,
+    # so with no errors there is no AI call and no issue (queued ones still go out).
+    if not grupy:
+        log("Brak bledow w oknie ({0:.1f} h) - bez zgloszenia.".format(delta_h))
+        if dry:
+            return 0
+        token = wczytaj_token(cfg)
+        if token:
+            oproznij_kolejke(cfg, token, log)
+        stan["ostatni_czas"] = now.strftime(LOG_TS_FMT)
+        zapisz_stan(cfg["STAN_DIR"], stan)
+        return 0
 
     propozycje = None
     zrodlo_ai = False

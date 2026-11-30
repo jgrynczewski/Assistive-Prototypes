@@ -1,5 +1,5 @@
 # Konfiguracja lokalnego analityka (petla P3.3).
-# Opcjonalna: domyslne wartosci w analityk.py pasuja do komputera Radka.
+# Opcjonalna: domyslne wartosci w analityk.py pasuja do komputera uzytkownika.
 # Zeby nadpisac, skopiuj do /etc/ablelab/analityk.conf i odkomentuj.
 # (W testach te same klucze dzialaja przez srodowisko z przedrostkiem ABLELAB_.)
 

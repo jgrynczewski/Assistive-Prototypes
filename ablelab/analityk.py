@@ -443,7 +443,10 @@ def wniosek_ai(skrot, cfg):
         "z komputera osoby korzystajacej z aplikacji wspomagajacej komunikacje. "
         "Wskaz maksymalnie 3 najwazniejsze rzeczy do sprawdzenia lub poprawienia, "
         "po polsku, zwiezle, kazda jako jedno zdanie zaczynajace sie od '- '. "
-        "Nie wymyslaj danych, opieraj sie tylko na skrocie."
+        "Nie wymyslaj danych, opieraj sie tylko na skrocie. "
+        "Drozszy model (claude-opus) w Kompanie to swiadoma decyzja wlasciciela "
+        "(jakosc rozmowy): nie proponuj tanszego modelu. Koszty komentuj tylko, "
+        "gdy sa wyraznie wyzsze niz zwykle (zwykle ok. 1-2 USD na dobe)."
     )
     body = json.dumps({
         "model": cfg.get("MODEL", "claude-haiku-5-5"),
@@ -475,11 +478,16 @@ def wniosek_ai(skrot, cfg):
         return None
 
 
+# The issue is posted from the owner's account, so it starts with who wrote it
+# (legend: ablelab-plany petla/JAK.md "Kto napisal komentarz").
+AUTHOR_LABEL = "**[Analityk lokalny]**"
+
+
 def zbuduj_zgloszenie(skrot, propozycje, zrodlo_ai, dzis):
     tytul = "Z komputera uzytkownika: log z {0}".format(dzis)
     naglowek_prop = "Propozycje (AI)" if zrodlo_ai else "Propozycje (heurystyka)"
     body = (
-        "Automatyczny wniosek z logow komputera uzytkownika. Dane osobowe wymazane.\n\n"
+        AUTHOR_LABEL + " Automatyczny wniosek z logow komputera uzytkownika. Dane osobowe wymazane.\n\n"
         "## Skrot\n\n```\n{0}\n```\n\n"
         "## {1}\n\n{2}\n\n"
         "<!-- petla: {{\"rodzaj\": \"radek-log\"}} -->"

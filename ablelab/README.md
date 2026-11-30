@@ -1,4 +1,4 @@
-# ablelab — narzędzia pętli pracy na komputerze Radka
+# ablelab — narzędzia pętli pracy na komputerze użytkownika
 
 Dwa narzędzia „ostatniej mili" pętli (etap 3): `aktualizuj.sh` (auto-aktualizacja na starcie, P3.1) i `analityk.py` (lokalny analityk logów, P3.3).
 
@@ -6,7 +6,7 @@ Dwa narzędzia „ostatniej mili" pętli (etap 3): `aktualizuj.sh` (auto-aktuali
 
 Wątek: [`ablelab-plany/watki/petla-pracy.md`](https://github.com/jgrynczewski/ablelab-plany/blob/main/watki/petla-pracy.md), etap 3.
 
-`aktualizuj.sh` instaluje na komputerze Radka wersję, którą właściciel scalił do `main`, **przy najbliższym starcie** — bez połączeń przychodzących. Komputer sam pobiera wersję i sam może zgłosić wynik.
+`aktualizuj.sh` instaluje na komputerze użytkownika wersję, którą właściciel scalił do `main`, **przy najbliższym starcie** — bez połączeń przychodzących. Komputer sam pobiera wersję i sam może zgłosić wynik.
 
 ## Co robi
 
@@ -29,7 +29,7 @@ timeout 180 sh "$HOME/Assistive-Prototypes/ablelab/aktualizuj.sh" || true
 
 Skrypt sam się „re-execuje" z kopii w `/tmp`, więc aktualizacja AP nie zmienia go w trakcie.
 
-Opcjonalnie: konfiguracja w `/etc/ablelab/aktualizacja.conf` (patrz `aktualizacja.conf.example`) i token bota w `/etc/ablelab/token` (wąski, tylko Issues) — wtedy wynik trafia też jako zgłoszenie `z:radek` w `ablelab-plany` (błąd dostaje `czeka-na-ciebie`). Bez tokenu działa, tylko loguje lokalnie do `~/.ablelab/aktualizacja.log`.
+Opcjonalnie: konfiguracja w `/etc/ablelab/aktualizacja.conf` (patrz `aktualizacja.conf.example`) i token w `/etc/ablelab/token` (wąski, tylko Issues w `ablelab-plany`) — wtedy **nieudana** aktualizacja trafia też jako zgłoszenie `z:radek` z `czeka-na-ciebie`. Udana zostaje tylko w logu `~/.ablelab/aktualizacja.log`, bo każde zgłoszenie staje się w pętli propozycją do analizy. Bez tokenu wszystko zostaje w logu.
 
 ## Testy
 
@@ -38,7 +38,7 @@ Opcjonalnie: konfiguracja w `/etc/ablelab/aktualizacja.conf` (patrz `aktualizacj
   sh ablelab/aktualizuj.sh --dry-run
   ```
   Robi `git fetch` i wypisuje, co *zostałoby* zaktualizowane.
-- **Cofnięcie (P3.2):** na gałęzi próbnej celowo zepsuta wersja (np. błąd składni w AP albo padający Kompan) — sprawdzić, że skrypt wykrywa i wraca do starej wersji, a Radek dostaje zgłoszenie.
+- **Cofnięcie (P3.2):** na gałęzi próbnej celowo zepsuta wersja (np. błąd składni w AP albo padający Kompan) — sprawdzić, że skrypt wykrywa i wraca do starej wersji, a właściciel dostaje zgłoszenie.
 
 ## analityk.py — lokalny analityk logów (P3.3)
 
@@ -50,8 +50,9 @@ Opcjonalnie: konfiguracja w `/etc/ablelab/aktualizacja.conf` (patrz `aktualizacj
 1. Okno czasowe z `~/.ablelab/analityk_stan.json` (od ostatniego uruchomienia; pierwszy raz ~18 h, z ograniczeniem do 48 h).
 2. Zbiera: błędy/ostrzeżenia z logów AP (`wicero.log`, `gra.log`, `iot.log`), błędy z `docker logs --since` (Kompan, kreator, rysownik, serwer gier), sumę kosztów z `koszty.jsonl`.
 3. Anonimizuje i grupuje w „podpisy" (bez czasów/liczb/id), licząc wystąpienia i „powtarza się od N dni".
-4. Wniosek: z osobnym kluczem API doprecyzowuje go AI (tani model, limit po stronie właściciela); bez klucza/offline — wniosek heurystyczny.
-5. Wysyłka `z:radek` przez REST (bez `gh`, token `/etc/ablelab/token`). Bez sieci/tokenu payload ląduje w `~/.ablelab/kolejka/` i idzie przy następnym uruchomieniu.
+4. **Brak błędów w oknie = cisza:** bez zapytania do AI i bez zgłoszenia (okno się przesuwa, kolejka i tak jest wysyłana).
+5. Wniosek (tylko gdy są błędy): z osobnym kluczem API doprecyzowuje go AI (tani model, limit po stronie właściciela); bez klucza/offline — wniosek heurystyczny.
+6. Wysyłka `z:radek` przez REST (bez `gh`, token `/etc/ablelab/token`). Bez sieci/tokenu payload ląduje w `~/.ablelab/kolejka/` i idzie przy następnym uruchomieniu.
 
 Konfiguracja: `/etc/ablelab/analityk.conf` (patrz `analityk.conf.example`).
 

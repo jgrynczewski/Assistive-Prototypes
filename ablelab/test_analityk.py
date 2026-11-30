@@ -91,7 +91,7 @@ class TestAnonimizacja(unittest.TestCase):
             p = os.path.join(d, "osoby.json")
             f = open(p, "w")
             f.write(
-                '{"uzytkownik":"Radoslaw",'
+                '{"uzytkownik":"Tester",'
                 '"osoby":[{"imie":"Jan Kowalski","email":"jan@x.pl",'
                 '"kto":"brat","opis":"Nie lubi dlugich filmow"}]}'
             )
@@ -100,7 +100,7 @@ class TestAnonimizacja(unittest.TestCase):
             self.assertIn("Jan Kowalski", terminy)
             self.assertIn("Kowalski", terminy)
             self.assertIn("jan@x.pl", terminy)
-            self.assertIn("Radoslaw", terminy)
+            self.assertIn("Tester", terminy)
             self.assertNotIn("Nie", terminy)          # slowo z opisu NIE trafia
             self.assertNotIn("brat", terminy)         # pole kto pomijane
         finally:
@@ -214,6 +214,46 @@ class TestDryRun(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertFalse(os.path.exists(os.path.join(stan_dir, "analityk_stan.json")))
         self.assertFalse(os.path.isdir(os.path.join(stan_dir, "kolejka")))
+
+    def _run_with_log(self, line):
+        """Real run (not dry) on one AP log line from an hour ago, without docker, key or token."""
+        ap_dir = os.path.join(self.d, "ap")
+        dane_dir = os.path.join(self.d, "dane")
+        self.stan_dir = os.path.join(self.d, "stan")
+        os.makedirs(ap_dir)
+        os.makedirs(dane_dir)
+        stamp = (datetime.now() - timedelta(hours=1)).strftime(A.LOG_TS_FMT)
+        f = open(os.path.join(ap_dir, "wicero.log"), "w")
+        f.write("%s %s\n" % (stamp, line))
+        f.close()
+        os.environ["ABLELAB_AP_DIR"] = ap_dir
+        os.environ["ABLELAB_DANE_DIR"] = dane_dir
+        os.environ["ABLELAB_STAN_DIR"] = self.stan_dir
+        os.environ["ABLELAB_KONTENERY"] = ""
+        os.environ["ABLELAB_KLUCZ_API_FILE"] = os.path.join(self.d, "no-key")
+        os.environ["ABLELAB_TOKEN_FILE"] = os.path.join(self.d, "no-token")
+        os.environ["ABLELAB_WYLACZ_FILE"] = os.path.join(self.d, "no-off-switch")
+        return A.main([])
+
+    def test_clean_window_files_nothing_and_skips_ai(self):
+        original = A.wniosek_ai
+
+        def no_ai(*args):
+            raise AssertionError("AI must not be called for a clean window")
+        A.wniosek_ai = no_ai
+        try:
+            rc = self._run_with_log("INFO wszystko w porzadku")
+        finally:
+            A.wniosek_ai = original
+        self.assertEqual(rc, 0)
+        self.assertTrue(os.path.exists(os.path.join(self.stan_dir, "analityk_stan.json")))  # window moves on
+        self.assertFalse(os.path.isdir(os.path.join(self.stan_dir, "kolejka")))  # no issue queued
+
+    def test_errors_are_still_filed(self):
+        rc = self._run_with_log("ERROR cos sie zepsulo przy wysylce")
+        self.assertEqual(rc, 0)
+        kolejka = os.path.join(self.stan_dir, "kolejka")
+        self.assertTrue(os.path.isdir(kolejka) and os.listdir(kolejka))  # no token -> queued
 
     def test_wylacznik_konczy_bez_dzialania(self):
         stan_dir = os.path.join(self.d, "stan")

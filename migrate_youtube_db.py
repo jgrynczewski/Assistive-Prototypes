@@ -1,10 +1,11 @@
 #!/usr/bin/env python2.7
 import sqlite3, os
+import youtube_db
 
 with open('./.pathToAP', 'r') as f:
     pathToAP = f.readline().strip()
 
-dbPath = os.path.join(pathToAP, 'youtube.db')
+dbPath = youtube_db.db_path(pathToAP)
 db = sqlite3.connect(dbPath)
 
 cols = [row[1] for row in db.execute('PRAGMA table_info(seen)')]

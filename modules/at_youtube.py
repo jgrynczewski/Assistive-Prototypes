@@ -12,6 +12,7 @@ from pygame import mixer
 import vlc
 
 from modules import background
+import youtube_db
 
 #=============================================================================
 class youtube(background.BackgroundPlayer, wx.Frame):
@@ -150,7 +151,7 @@ class youtube(background.BackgroundPlayer, wx.Frame):
 
     #-------------------------------------------------------------------------
     def _initDb(self):
-        dbPath = os.path.join(self.pathToAP, 'youtube.db')
+        dbPath = youtube_db.db_path(self.pathToAP)
         self.db = sqlite3.connect(dbPath)
         self.db.execute('''CREATE TABLE IF NOT EXISTS favourites (
             id TEXT PRIMARY KEY,
@@ -240,7 +241,7 @@ class youtube(background.BackgroundPlayer, wx.Frame):
             videos, _ = self._fetchVideos(categoryId=cat, maxResults=maxR)
             allVideos.extend(videos)
 
-        dbPath = os.path.join(self.pathToAP, 'youtube.db')
+        dbPath = youtube_db.db_path(self.pathToAP)
         db = sqlite3.connect(dbPath)
         seenIds = set(row[0] for row in db.execute('SELECT id FROM seen'))
         db.close()
@@ -357,7 +358,7 @@ class youtube(background.BackgroundPlayer, wx.Frame):
             videos, _ = self._fetchVideos(categoryId=cat, maxResults=maxR)
             allVideos.extend(videos)
 
-        dbPath = os.path.join(self.pathToAP, 'youtube.db')
+        dbPath = youtube_db.db_path(self.pathToAP)
         db = sqlite3.connect(dbPath)
         seenIds = set(row[0] for row in db.execute('SELECT id FROM seen'))
         db.close()

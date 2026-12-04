@@ -12,6 +12,7 @@ from pygame import mixer
 import vlc
 
 from modules import background
+import youtube_db
 
 YTDLP = '/home/radoslaw/.local/bin/yt-dlp'
 FMT = 'bestvideo[height<=480][vcodec^=avc]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio'
@@ -191,7 +192,7 @@ class PlayerFrame(background.BackgroundPlayer, wx.Frame):
                 setattr(self, item[:item.find('=')], item[item.find('=')+1:])
 
     def _initDb(self):
-        dbPath = os.path.join(self.pathToAP, 'youtube.db')
+        dbPath = youtube_db.db_path(self.pathToAP)
         self.db = sqlite3.connect(dbPath, check_same_thread=False)
         self.db.execute('''CREATE TABLE IF NOT EXISTS favourites (
             id TEXT PRIMARY KEY,

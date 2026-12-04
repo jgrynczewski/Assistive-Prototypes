@@ -5,6 +5,9 @@
 *.*~
 .m3u
 parameters.local
+youtube.local.db
+youtube_search_*.json
+youtube_playlist_cache.json
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

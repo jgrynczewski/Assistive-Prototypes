@@ -188,12 +188,21 @@ class TextPanel(wx.Panel):
             dc.SetFont(font)
             wrapped = wrap(dc, self.text, width)
             lineHeight = int(dc.GetTextExtent(u'ĄŻgj')[1] * 1.1)
-            if (self._height(wrapped, lineHeight) <= height
-                    or size <= self.baseSize * self.MIN_SCALE):
+            fits = self._height(wrapped, lineHeight) <= height
+            if fits or size <= self.baseSize * self.MIN_SCALE:
                 break
             size -= 1
         if size < self.baseSize:
-            _log.warning('tekst nie miescil sie - czcionka %d zamiast %d', size, self.baseSize)
+            # Board name and text length only (no text content). A smaller font
+            # is expected (INFO); a warning only when even MIN_SCALE is not
+            # enough and the text may be cut off.
+            screen = type(self.GetTopLevelParent()).__name__
+            if fits:
+                _log.info('tekst zmniejszony (%s, %d znakow) - czcionka %d zamiast %d',
+                          screen, len(self.text), size, self.baseSize)
+            else:
+                _log.warning('tekst nie miesci sie nawet w czcionce %d zamiast %d (%s, %d znakow) - moze byc uciety',
+                             size, self.baseSize, screen, len(self.text))
         self.font, self.wrapped, self.lineHeight = font, wrapped, lineHeight
 
     def onSize(self, event):

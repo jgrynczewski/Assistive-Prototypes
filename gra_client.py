@@ -32,7 +32,10 @@ SAVE_FILE = os.path.join(DATA_DIR, 'zapis.json')
 AUDIO_DIR = os.path.join(DATA_DIR, 'nagrania')
 GAMES_DIR = os.path.join(DATA_DIR, 'gry')
 
+# propagate = False: iot_client.py calls logging.basicConfig (root logger ->
+# iot.log), so without it every 'gra' entry would also land in iot.log.
 _log = logging.getLogger('gra')
+_log.propagate = False
 if not _log.handlers:
     _handler = logging.FileHandler(LOG_FILE)
     _handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s',

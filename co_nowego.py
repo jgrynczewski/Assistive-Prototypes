@@ -6,6 +6,9 @@ Plan i decyzje: ../ablelab-plany/watki/co-nowego.md.
 
 - Nowosci: co_nowego.json w repo (wpis: id, data RRRR-MM-DD, tekst,
   opcjonalnie wymaga - funkcja, ktorej dotyczy, np. "wicero").
+- Nowosci tego komputera: ~/.ap/co_nowego_lokalne.json, ten sam format, poza
+  repo (np. nowa osoba na liscie Kompana - imion nie ma w publicznym repo).
+  Nie ma pliku albo jest zepsuty - same nowosci z repo.
 - Uslyszane: ~/.ap/co_nowego_uslyszane.json na komputerze uzytkownika - lista
   id (nie numer wersji: po dlugiej przerwie przychodza wszystkie zalegle).
   Wpis jest uslyszany, gdy zostal przeczytany do konca.
@@ -22,6 +25,7 @@ _log = logging.getLogger('co_nowego')
 AP_DIR = os.path.dirname(os.path.abspath(__file__))
 ENTRIES_FILE = os.path.join(AP_DIR, 'co_nowego.json')
 HEARD_FILE = os.path.join(os.path.expanduser('~'), '.ap', 'co_nowego_uslyszane.json')
+LOCAL_FILE = os.path.join(os.path.expanduser('~'), '.ap', 'co_nowego_lokalne.json')
 
 FRESH_DAYS = 7
 TOO_MANY = 25
@@ -32,10 +36,24 @@ def _date(text):
     return datetime.datetime.strptime(text, '%Y-%m-%d').date()
 
 
-def load_entries(path=ENTRIES_FILE):
-    """Nowosci od najnowszej (przy tej samej dacie - pozniejsza w pliku pierwsza)."""
+def _local_entries(path):
+    """Nowosci tego komputera; brak pliku albo blad - pusta lista."""
+    if not path or not os.path.exists(path):
+        return []
+    try:
+        with io.open(path, encoding='utf-8') as f:
+            entries = json.load(f)
+        return [e for e in entries if e.get('id') and e.get('data') and e.get('tekst')]
+    except Exception as e:
+        _log.error('co nowego - plik lokalny %s: %r', path, e)
+        return []
+
+
+def load_entries(path=ENTRIES_FILE, local_path=LOCAL_FILE):
+    """Nowosci od najnowszej (przy tej samej dacie - pozniejsza w pliku pierwsza);
+    z repo i z pliku lokalnego (lokalne po repo)."""
     with io.open(path, encoding='utf-8') as f:
-        entries = json.load(f)
+        entries = json.load(f) + _local_entries(local_path)
     numbered = list(enumerate(entries))
     numbered.sort(key=lambda item: (item[1]['data'], item[0]), reverse=True)
     return [entry for _, entry in numbered]
@@ -90,12 +108,13 @@ def select(entries, heard, features, today):
     return waiting, save
 
 
-def pending(features, today=None, entries_file=ENTRIES_FILE, heard_file=HEARD_FILE):
+def pending(features, today=None, entries_file=ENTRIES_FILE, heard_file=HEARD_FILE,
+            local_file=LOCAL_FILE):
     """Nowosci do pokazania przy starcie (zapisuje uslyszane, gdy trzeba).
     Blad czegokolwiek - pusta lista: AP ma wystartowac zawsze."""
     try:
         today = today or datetime.date.today()
-        entries = load_entries(entries_file)
+        entries = load_entries(entries_file, local_file)
         waiting, save = select(entries, load_heard(heard_file), features, today)
         if save is not None:
             save_heard(save, heard_file)

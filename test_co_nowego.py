@@ -65,19 +65,23 @@ class FilesTest(unittest.TestCase):
         self.dir = tempfile.mkdtemp()
         self.entries = os.path.join(self.dir, 'co_nowego.json')
         self.heard = os.path.join(self.dir, 'ap', 'uslyszane.json')
+        self.local = os.path.join(self.dir, 'ap', 'lokalne.json')
 
     def tearDown(self):
         shutil.rmtree(self.dir)
 
-    def write(self, entries):
+    def write(self, entries, path=None):
+        path = path or self.entries
+        if not os.path.isdir(os.path.dirname(path)):
+            os.makedirs(os.path.dirname(path))
         text = json.dumps(entries, ensure_ascii=False)
         if isinstance(text, bytes):
             text = text.decode('utf-8')
-        with io.open(self.entries, 'w', encoding='utf-8') as f:
+        with io.open(path, 'w', encoding='utf-8') as f:
             f.write(text)
 
     def pending(self):
-        return co_nowego.pending({}, TODAY, self.entries, self.heard)
+        return co_nowego.pending({}, TODAY, self.entries, self.heard, self.local)
 
     def test_order_newest_first(self):
         self.write([entry(1, '2026-11-20'), entry(2), entry(3), entry(4, '2026-11-21')])
@@ -98,13 +102,29 @@ class FilesTest(unittest.TestCase):
         self.write([entry(1), entry(2, '2026-12-01')])
         self.assertEqual([e['id'] for e in self.pending()], ['e2'])
 
+    def test_local_entries(self):
+        # Nowosci tego komputera (poza repo) dochodza do tych z repo
+        self.write([entry(1)])
+        co_nowego.mark_heard('e1', self.heard)
+        self.write([entry(9, u'2026-11-23', tekst=u'Na liście jest nowa osoba.')], self.local)
+        self.assertEqual([e['tekst'] for e in self.pending()], [u'Na liście jest nowa osoba.'])
+        co_nowego.mark_heard('e9', self.heard)
+        self.assertEqual(self.pending(), [])
+
+    def test_broken_local_file_keeps_repo_entries(self):
+        self.write([entry(1)])
+        os.makedirs(os.path.dirname(self.local))
+        with io.open(self.local, 'w', encoding='utf-8') as f:
+            f.write(u'{zepsuty')
+        self.assertEqual([e['id'] for e in self.pending()], ['e1'])
+
     def test_broken_file_starts_ap(self):
         with io.open(self.entries, 'w', encoding='utf-8') as f:
             f.write(u'{zepsuty')
         self.assertEqual(self.pending(), [])
 
     def test_repo_file_is_valid(self):
-        entries = co_nowego.load_entries()
+        entries = co_nowego.load_entries(local_path=None)
         ids = [e['id'] for e in entries]
         self.assertEqual(len(ids), len(set(ids)))
         for e in entries:

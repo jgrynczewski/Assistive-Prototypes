@@ -152,6 +152,11 @@ EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 URL_RE = re.compile(r"https?://[^\s\"'<>]+")
 # dlugie identyfikatory: hex/alfanumeryczne >=12 znakow, id rozmow 20261128-...
 ID_RE = re.compile(r"\b[0-9A-Za-z]{12,}\b")
+# AP screen (class) names in logs are not ids - keep them, so a report says
+# which screen a warning came from (TextPanel in modules/gra.py logs them).
+SCREEN_NAMES = set([
+    "WelcomeBoard", "ConversationBoard", "NarratedBoard", "AdventuresBoard",
+])
 ROZMOWA_ID_RE = re.compile(r"\b\d{8}-\d{6}-[0-9a-f]{3,}\b")
 NUM_RE = re.compile(r"\d+")
 
@@ -219,7 +224,7 @@ def anonimizuj(tekst, imiona):
     for term in sorted(imiona, key=len, reverse=True):
         if term and term.lower() in t.lower():
             t = re.sub(re.escape(term), "<osoba>", t, flags=re.IGNORECASE)
-    t = ID_RE.sub("<id>", t)
+    t = ID_RE.sub(lambda m: m.group(0) if m.group(0) in SCREEN_NAMES else "<id>", t)
     return t
 
 

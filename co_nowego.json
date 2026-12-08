@@ -17,5 +17,9 @@
  {"id": "2026-11-23-limit-gier",
   "data": "2026-11-23",
   "tekst": "Nową grę można teraz stworzyć raz dziennie, najwyżej pięć w tygodniu. Gdy limit się skończy, usłyszysz, kiedy można stworzyć następną.",
-  "wymaga": "kreator"}
+  "wymaga": "kreator"},
+ {"id": "2026-12-08-kompan-przeczytaj-jeszcze-raz",
+  "data": "2026-12-08",
+  "tekst": "Kompan już się nie zawiesza po wybraniu „Przeczytaj jeszcze raz” przy wiadomości. Można z niego znowu spokojnie korzystać.",
+  "wymaga": "kompan"}
 ]

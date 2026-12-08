@@ -80,6 +80,11 @@ class TestAnonimizacja(unittest.TestCase):
         self.assertIn("<id-rozmowy>", out)
         self.assertNotIn("20261128-211400", out)
 
+    def test_keeps_screen_names(self):
+        out = A.podpis("tekst nie miesci sie (WelcomeBoard, 136 znakow) abcdefghijklmn", set())
+        self.assertIn("WelcomeBoard", out)
+        self.assertIn("<id>", out)          # other long ids still wiped
+
     def test_podpis_grupuje_rozne_liczby(self):
         a = A.podpis("Error code 404 at 12:00", set())
         b = A.podpis("Error code 500 at 13:30", set())

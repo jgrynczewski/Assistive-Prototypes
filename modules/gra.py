@@ -153,6 +153,7 @@ class TextPanel(wx.Panel):
         self.typed = 0
         self.font = self._font(size)
         self.lineHeight = size
+        self.fitLog = None
         self.Bind(wx.EVT_PAINT, self.onPaint)
         self.Bind(wx.EVT_SIZE, self.onSize)
 
@@ -180,6 +181,7 @@ class TextPanel(wx.Panel):
         height -= 2 * self.margin
         if width <= 0 or height <= 0:
             self.wrapped = self.text
+            self.fitLog = None
             return
         dc = wx.ClientDC(self)
         size = self.baseSize
@@ -196,13 +198,20 @@ class TextPanel(wx.Panel):
             # Board name and text length only (no text content). A smaller font
             # is expected (INFO); a warning only when even MIN_SCALE is not
             # enough and the text may be cut off.
+            # Logged on the next paint (onPaint), not here: before the window
+            # is shown _fit runs at a transient small size and would raise
+            # false warnings; a later onSize refits and replaces this entry.
             screen = type(self.GetTopLevelParent()).__name__
             if fits:
-                _log.info('tekst zmniejszony (%s, %d znakow) - czcionka %d zamiast %d',
-                          screen, len(self.text), size, self.baseSize)
+                self.fitLog = (logging.INFO,
+                               'tekst zmniejszony (%s, %d znakow) - czcionka %d zamiast %d',
+                               (screen, len(self.text), size, self.baseSize))
             else:
-                _log.warning('tekst nie miesci sie nawet w czcionce %d zamiast %d (%s, %d znakow) - moze byc uciety',
-                             size, self.baseSize, screen, len(self.text))
+                self.fitLog = (logging.WARNING,
+                               'tekst nie miesci sie nawet w czcionce %d zamiast %d (%s, %d znakow) - moze byc uciety',
+                               (size, self.baseSize, screen, len(self.text)))
+        else:
+            self.fitLog = None
         self.font, self.wrapped, self.lineHeight = font, wrapped, lineHeight
 
     def onSize(self, event):
@@ -211,6 +220,11 @@ class TextPanel(wx.Panel):
         event.Skip()
 
     def onPaint(self, event):
+        if self.fitLog:
+            # once per fit, at the size the text is actually drawn
+            level, message, args = self.fitLog
+            self.fitLog = None
+            _log.log(level, message, *args)
         dc = wx.BufferedPaintDC(self)
         dc.SetBackground(wx.Brush(self.background))
         dc.Clear()

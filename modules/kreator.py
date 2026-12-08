@@ -169,6 +169,9 @@ class ConversationBoard(gra.NarratedBoard):
         self.seq += 1
         seq = self.seq
         self.stopReading()
+        # stopReading also stops scanning - always show and read the answer,
+        # even the same screen, or no press would work (as in kompan.py)
+        self.shown = None
 
         def on_success(view):
             self.busy = False

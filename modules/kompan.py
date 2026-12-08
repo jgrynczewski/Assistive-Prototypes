@@ -374,6 +374,11 @@ class KompanBoard(gra.NarratedBoard):
         self.seq += 1
         seq = self.seq
         self.stopReading()
+        # stopReading also stops scanning, so the answer must always be shown
+        # and read again - even when it is the same screen (e.g. "Przeczytaj
+        # jeszcze raz" on a one-part mail). Otherwise apply() skips it, scanning
+        # never resumes and no press does anything (AP looks frozen).
+        self.shown = None
 
         def on_success(view):
             self.busy = False

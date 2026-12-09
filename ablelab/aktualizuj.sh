@@ -44,6 +44,14 @@ CONF="${ABLELAB_CONF:-/etc/ablelab/aktualizacja.conf}"
 : "${KREATOR_HEALTH:=http://127.0.0.1:8767/v1/kreator/health}"
 : "${TOKEN_FILE:=/etc/ablelab/token}"
 : "${ISSUE_REPO:=jgrynczewski/ablelab-plany}"
+# Network up for NetworkManager is not always enough for GitHub (DNS, the
+# first connection): a failed fetch is retried FETCH_TRIES times, FETCH_WAIT s apart
+: "${FETCH_TRIES:=6}"
+: "${FETCH_WAIT:=10}"
+# The result for AP (co_nowego.py says it once at the start); after
+# NET_REPORT failed checks in a row - an issue
+: "${RESULT_FILE:=$HOME/.ablelab/update_result.json}"
+: "${NET_REPORT:=3}"
 
 DRYRUN=0
 [ "${1:-}" = "--dry-run" ] && DRYRUN=1
@@ -74,6 +82,50 @@ stan_repo() {
       else
           echo diverged
       fi )
+}
+
+# stan_repo for both repos; a failed check ("error") is retried
+# (FETCH_TRIES, FETCH_WAIT). Sets ap_stan and apgra_stan.
+check_repos() {
+    ap_stan=$(stan_repo "$AP_DIR")
+    apgra_stan=$(stan_repo "$APGRA_DIR")
+    attempt=1
+    while [ "$attempt" -lt "$FETCH_TRIES" ] && { [ "$ap_stan" = error ] || [ "$apgra_stan" = error ]; }; do
+        log "Blad sprawdzania (AP=$ap_stan ap-gra=$apgra_stan), proba $attempt z $FETCH_TRIES - ponawiam za ${FETCH_WAIT}s."
+        sleep "$FETCH_WAIT"
+        attempt=$((attempt+1))
+        [ "$ap_stan" = error ]    && ap_stan=$(stan_repo "$AP_DIR")
+        [ "$apgra_stan" = error ] && apgra_stan=$(stan_repo "$APGRA_DIR")
+    done
+}
+
+# The result for AP: ok | rolled_back | no_network | no_change (one JSON line,
+# written whole). "no_change" keeps a result AP may not have said yet (ok /
+# rolled_back). Failed checks in a row are counted; at NET_REPORT - an issue.
+save_result() {
+    result="$1"
+    [ "$DRYRUN" = 1 ] && return 0
+    previous=""; net_failures=0
+    if [ -f "$RESULT_FILE" ]; then
+        previous=$(sed -n 's/.*"result": *"\([a-z_]*\)".*/\1/p' "$RESULT_FILE" 2>/dev/null)
+        net_failures=$(sed -n 's/.*"net_failures_in_row": *\([0-9][0-9]*\).*/\1/p' "$RESULT_FILE" 2>/dev/null)
+        [ -n "$net_failures" ] || net_failures=0
+    fi
+    if [ "$result" = no_change ] && { [ "$previous" = ok ] || [ "$previous" = rolled_back ]; }; then
+        return 0
+    fi
+    if [ "$result" = no_network ]; then
+        net_failures=$((net_failures+1))
+    else
+        net_failures=0
+    fi
+    mkdir -p "$(dirname "$RESULT_FILE")" 2>/dev/null
+    printf '{"time": "%s", "result": "%s", "net_failures_in_row": %s}\n' \
+        "$(date '+%Y-%m-%dT%H:%M:%S')" "$result" "$net_failures" >"$RESULT_FILE.tmp" 2>/dev/null \
+        && mv -f "$RESULT_FILE.tmp" "$RESULT_FILE" 2>/dev/null
+    if [ "$result" = no_network ] && [ "$net_failures" -eq "$NET_REPORT" ]; then
+        raport "Aktualizacja: brak polaczenia $net_failures starty z rzedu" "Przy $net_failures kolejnych startach nie udalo sie sprawdzic nowosci (brak sieci albo polaczenia z GitHubem). Stara wersja dziala." "z:radek"
+    fi
 }
 
 krotki_sha() { ( cd "$1" && git rev-parse --short HEAD 2>/dev/null ); }
@@ -116,11 +168,11 @@ PY
 # 1. siec
 if ! nm-online -q -t "$NET_TIMEOUT" >/dev/null 2>&1; then
     log "Brak sieci po ${NET_TIMEOUT}s - start bez aktualizacji."
+    save_result no_network
     exit 0
 fi
 
-ap_stan=$(stan_repo "$AP_DIR")
-apgra_stan=$(stan_repo "$APGRA_DIR")
+check_repos
 log "Stan: AP=$ap_stan ap-gra=$apgra_stan"
 
 # ostrzezenia o lokalnych zmianach / rozjezdzie (nie przerywamy, pomijamy repo)
@@ -136,6 +188,11 @@ done
 # czy jest cokolwiek do zrobienia?
 if [ "$ap_stan" != update ] && [ "$apgra_stan" != update ]; then
     log "Nic do aktualizacji."
+    if [ "$ap_stan" = error ] || [ "$apgra_stan" = error ]; then
+        save_result no_network
+    else
+        save_result no_change
+    fi
     exit 0
 fi
 
@@ -157,6 +214,7 @@ if [ -d "$DANE_DIR" ]; then
     else
         log "BLAD kopii danych - przerywam, nie aktualizuje."
         raport "Aktualizacja nieudana: kopia danych" "Nie udalo sie zrobic kopii dane-kompan, aktualizacja wstrzymana. Zostala stara wersja." "z:radek,czeka-na-ciebie"
+        save_result rolled_back
         exit 0
     fi
 fi
@@ -169,6 +227,7 @@ if [ "$ap_stan" = update ]; then
     if ! ( cd "$AP_DIR" && git merge --ff-only "origin/$BRANCH" >/dev/null 2>&1 ); then
         log "BLAD: AP merge --ff-only"; cofnij
         raport "Aktualizacja nieudana: AP merge" "git merge --ff-only AP nie przeszedl. Cofnieto do poprzedniej wersji." "z:radek,czeka-na-ciebie"
+        save_result rolled_back
         exit 0
     fi
 fi
@@ -176,6 +235,7 @@ if [ "$apgra_stan" = update ]; then
     if ! ( cd "$APGRA_DIR" && git merge --ff-only "origin/$BRANCH" >/dev/null 2>&1 ); then
         log "BLAD: ap-gra merge --ff-only"; cofnij
         raport "Aktualizacja nieudana: ap-gra merge" "git merge --ff-only ap-gra nie przeszedl. Cofnieto." "z:radek,czeka-na-ciebie"
+        save_result rolled_back
         exit 0
     fi
     APGRA_UPDATED=1
@@ -186,6 +246,7 @@ if [ "$APGRA_UPDATED" = 1 ]; then
     if ! ( cd "$APGRA_DIR" && docker compose build ap-gra >/dev/null 2>&1 && docker compose up -d >/dev/null 2>&1 ); then
         log "BLAD: ap-gra build/up"; cofnij
         raport "Aktualizacja nieudana: ap-gra build" "Przebudowa obrazu ap-gra albo restart kontenerow nie przeszly. Cofnieto." "z:radek,czeka-na-ciebie"
+        save_result rolled_back
         exit 0
     fi
 fi
@@ -217,6 +278,7 @@ fi
 if [ -n "$bledy" ]; then
     log "BLAD testu dymnego: $bledy"; cofnij
     raport "Aktualizacja nieudana: test dymny" "Po aktualizacji test dymny nie przeszedl ($bledy). Cofnieto do poprzedniej, sprawdzonej wersji." "z:radek,czeka-na-ciebie"
+    save_result rolled_back
     exit 0
 fi
 
@@ -228,4 +290,5 @@ log "OK: $opis"
 # Success stays in the local log only: every issue becomes a proposal in the work
 # loop, so only failures (raport above) are filed.
 log "WYNIK: Aktualizacja OK"
+save_result ok
 exit 0

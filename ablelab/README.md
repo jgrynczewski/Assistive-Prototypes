@@ -11,11 +11,13 @@ Wątek: [`ablelab-plany/watki/petla-pracy.md`](https://github.com/jgrynczewski/a
 ## Co robi
 
 1. Czeka na sieć (`nm-online`, domyślnie 30 s); bez sieci — start bez aktualizacji.
-2. Sprawdza AP i ap-gra: czy na `origin/main` jest nowsza wersja, którą da się zaciągnąć `--ff-only`. Lokalne zmiany albo rozjazd → pomija repo (zostaje stara wersja), zapisuje ostrzeżenie.
+2. Sprawdza AP i ap-gra: czy na `origin/main` jest nowsza wersja, którą da się zaciągnąć `--ff-only`. Lokalne zmiany albo rozjazd → pomija repo (zostaje stara wersja), zapisuje ostrzeżenie. Nieudany `git fetch` (sieć według NetworkManagera już jest, a GitHub jeszcze nie odpowiada) ponawia do 6 razy co 10 s (`FETCH_TRIES`, `FETCH_WAIT`).
 3. Jeśli jest aktualizacja: mówi „Instaluję nowości", robi **kopię `dane-kompan`** (`~/kopie-kompan/`), `git merge --ff-only`.
 4. Gdy zmienił się ap-gra: przebudowa obrazu (`docker compose build ap-gra`) i restart kontenerów (`docker compose up -d`).
 5. **Testy dymne:** pliki AP zmienione przez tę aktualizację się kompilują (`python -m py_compile`, nie całe repo — są w nim pliki py3/w budowie, których AP nie używa), Kompan odpowiada na `/v1/kompan/health`.
 6. **Przy każdym błędzie: cofnięcie** do poprzedniej wersji (`git reset --hard` + odbudowa starego obrazu) i zgłoszenie.
+
+**Wynik dla AP:** `~/.ablelab/update_result.json` (`ok`, `rolled_back`, `no_network`, `no_change` i licznik kolejnych startów bez połączenia). AP przy starcie mówi raz jedno zdanie przed „Co nowego” (`co_nowego.py` → `update_notice`): zainstalowano / nie udało się, działa poprzednia wersja / nie udało się sprawdzić nowości (to ostatnie najwyżej raz dziennie). Przy `no_change` cisza. Po 3 startach z rzędu bez połączenia (`NET_REPORT`) zgłoszenie do pętli (jak przy błędzie aktualizacji).
 
 Zawsze kończy się `exit 0` — nic nie blokuje startu. Zmiany ustawień użytkownika są poza gitem (`parameters.local`, P3.0), więc `--ff-only` się nie wywraca.
 

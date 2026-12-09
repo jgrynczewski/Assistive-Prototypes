@@ -51,11 +51,15 @@ def open_welcome(start, entries=None, mark=True):
     try:
         if entries is None:
             entries = co_nowego.pending(features())
-        if not entries:
+        # The update result (ablelab/aktualizuj.sh): one sentence before the news, once
+        notice = co_nowego.update_notice() if mark else None
+        if not entries and not notice:
             return False
         if not os.path.exists('./.pathToAP'):  # Board czyta sciezke AP (ap.py ja zapisuje)
             return False
-        WelcomeBoard(entries, start, mark).Show(True)
+        WelcomeBoard(entries, start, mark, notice).Show(True)
+        if notice:
+            co_nowego.mark_update_announced(notice)
         return True
     except Exception as e:
         _log.exception('ekran powitalny: %r', e)
@@ -67,8 +71,9 @@ class WelcomeBoard(gra.NarratedBoard):
 
     title = 'AP Co nowego'
 
-    def __init__(self, entries, start, mark=True):
+    def __init__(self, entries, start, mark=True, notice=None):
         self.entries = entries
+        self.notice = notice  # the update result sentence, before the first news
         self.start = start
         self.mark = mark
         self.index = 0
@@ -115,7 +120,10 @@ class WelcomeBoard(gra.NarratedBoard):
         return self.index >= len(self.entries)
 
     def showEntry(self):
-        if self.atEnd():
+        if not self.entries:  # only the update result, no news
+            self.setButtons([], ['START'])
+            segments = [(u'', self.notice['text'], None, None)]
+        elif self.atEnd():
             self.setButtons([], ['START', 'POPRZEDNIA'])
             segments = [(u'', co_nowego.THE_END, None, None)]
         else:
@@ -124,6 +132,9 @@ class WelcomeBoard(gra.NarratedBoard):
             entry = self.entries[self.index]
             segments = [(u'', co_nowego.heading(self.index, len(self.entries)), None, None),
                         (u'\n\n', entry['tekst'], None, None)]
+            if self.index == 0 and self.notice:
+                segments = [(u'', self.notice['text'], None, None),
+                            (u'\n\n',) + segments[0][1:]] + segments[1:]
         self.setSegments(segments)
         self.startReading()
 

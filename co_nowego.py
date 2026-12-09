@@ -16,6 +16,9 @@ Plan i decyzje: ../ablelab-plany/watki/co-nowego.md.
   oznaczone jako uslyszane - nowy uzytkownik nie dostaje historii projektu.
 - Zaleglych TOO_MANY i wiecej (ktos bardzo dlugo nie korzystal): pokazujemy
   SHOW_WHEN_TOO_MANY najnowszych, a wszystkie zalegle oznaczamy jako uslyszane.
+- Wynik aktualizacji przy starcie (ablelab/aktualizuj.sh ->
+  ~/.ablelab/update_result.json): jedno zdanie przed nowosciami, raz
+  (~/.ap/update_announced.json); brak sieci najwyzej raz dziennie.
 """
 
 import io, os, json, datetime, logging
@@ -26,6 +29,8 @@ AP_DIR = os.path.dirname(os.path.abspath(__file__))
 ENTRIES_FILE = os.path.join(AP_DIR, 'co_nowego.json')
 HEARD_FILE = os.path.join(os.path.expanduser('~'), '.ap', 'co_nowego_uslyszane.json')
 LOCAL_FILE = os.path.join(os.path.expanduser('~'), '.ap', 'co_nowego_lokalne.json')
+UPDATE_FILE = os.path.join(os.path.expanduser('~'), '.ablelab', 'update_result.json')
+ANNOUNCED_FILE = os.path.join(os.path.expanduser('~'), '.ap', 'update_announced.json')
 
 FRESH_DAYS = 7
 TOO_MANY = 25
@@ -68,11 +73,15 @@ def load_heard(path=HEARD_FILE):
 
 
 def save_heard(heard, path=HEARD_FILE):
+    _save_json({'uslyszane': sorted(heard)}, path)
+
+
+def _save_json(data, path):
     folder = os.path.dirname(path)
     if not os.path.isdir(folder):
         os.makedirs(folder)
     temp = path + '.tmp'
-    text = json.dumps({'uslyszane': sorted(heard)}, ensure_ascii=False, indent=1)
+    text = json.dumps(data, ensure_ascii=False, indent=1)
     if isinstance(text, bytes):  # Python 2: samo ASCII - str, a io.open chce unicode
         text = text.decode('utf-8')
     with io.open(temp, 'w', encoding='utf-8') as f:
@@ -133,6 +142,57 @@ def mark_heard(entry_id, heard_file=HEARD_FILE):
             save_heard(heard, heard_file)
     except Exception as e:
         _log.error('co nowego - zapis %s: %r', entry_id, e)
+
+
+#-----------------------------------------------------------------------------
+# The update result at the start (texts to be accepted by the owner, like the news)
+
+UPDATE_TEXTS = {
+    'ok': u'Zainstalowano nową wersję AP.',
+    'rolled_back': u'Nie udało się zainstalować nowej wersji AP. Działa poprzednia wersja, '
+                u'a zespół już sprawdza, co się stało, i przygotuje poprawkę.',
+    'no_network': u'Nie udało się sprawdzić, czy są nowości. Spróbuję przy następnym starcie.',
+}
+
+
+def _load_json(path):
+    if not os.path.exists(path):
+        return None
+    with io.open(path, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def update_notice(today=None, update_file=UPDATE_FILE, announced_file=ANNOUNCED_FILE):
+    """The sentence about the update: {'text', 'time', 'result'} or None when
+    there is nothing to say (no change, already said, no network said today)."""
+    try:
+        today = today or datetime.date.today()
+        result = _load_json(update_file)
+        if not result or result.get('result') not in UPDATE_TEXTS:
+            return None
+        announced = _load_json(announced_file) or {}
+        if result.get('time') == announced.get('time'):
+            return None
+        if result['result'] == 'no_network' and announced.get('no_network') == today.isoformat():
+            return None
+        return {'text': UPDATE_TEXTS[result['result']], 'time': result.get('time'),
+                'result': result['result']}
+    except Exception as e:
+        _log.error('co nowego - update result: %r', e)
+        return None
+
+
+def mark_update_announced(notice, today=None, announced_file=ANNOUNCED_FILE):
+    """The sentence was said: not again at the next start (no network: not again today)."""
+    try:
+        today = today or datetime.date.today()
+        announced = _load_json(announced_file) or {}
+        announced['time'] = notice['time']
+        if notice['result'] == 'no_network':
+            announced['no_network'] = today.isoformat()
+        _save_json(announced, announced_file)
+    except Exception as e:
+        _log.error('co nowego - saving the update result: %r', e)
 
 
 #-----------------------------------------------------------------------------

@@ -132,6 +132,51 @@ class FilesTest(unittest.TestCase):
             self.assertTrue(e['tekst'].strip())
 
 
+class UpdateNoticeTest(unittest.TestCase):
+    """The update result (ablelab/aktualizuj.sh) - one sentence, once."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.result = os.path.join(self.dir, 'ablelab', 'update_result.json')
+        self.announced = os.path.join(self.dir, 'ap', 'update_announced.json')
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def result_is(self, result, time='2026-11-23T18:02:00'):
+        if not os.path.isdir(os.path.dirname(self.result)):
+            os.makedirs(os.path.dirname(self.result))
+        with io.open(self.result, 'w', encoding='utf-8') as f:
+            f.write(u'{"time": "%s", "result": "%s", "net_failures_in_row": 0}\n' % (time, result))
+
+    def notice(self, today=TODAY):
+        return co_nowego.update_notice(today, self.result, self.announced)
+
+    def test_said_once(self):
+        self.result_is('ok')
+        notice = self.notice()
+        self.assertEqual(notice['text'], co_nowego.UPDATE_TEXTS['ok'])
+        co_nowego.mark_update_announced(notice, TODAY, self.announced)
+        self.assertIsNone(self.notice())
+        self.result_is('rolled_back', '2026-11-24T08:00:00')  # the next start
+        self.assertEqual(self.notice()['result'], 'rolled_back')
+
+    def test_no_network_at_most_once_a_day(self):
+        self.result_is('no_network')
+        co_nowego.mark_update_announced(self.notice(), TODAY, self.announced)
+        self.result_is('no_network', '2026-11-23T20:00:00')  # a restart the same day
+        self.assertIsNone(self.notice())
+        self.assertIsNotNone(self.notice(TODAY + datetime.timedelta(days=1)))
+
+    def test_nothing_to_say(self):
+        self.assertIsNone(self.notice())  # no file
+        self.result_is('no_change')
+        self.assertIsNone(self.notice())
+        with io.open(self.result, 'w', encoding='utf-8') as f:
+            f.write(u'{zepsuty')
+        self.assertIsNone(self.notice())  # broken file - AP starts as usual
+
+
 class HeadingTest(unittest.TestCase):
 
     def test_headings(self):

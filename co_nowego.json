@@ -21,5 +21,8 @@
  {"id": "2026-12-08-kompan-przeczytaj-jeszcze-raz",
   "data": "2026-12-08",
   "tekst": "Kompan już się nie zawiesza po wybraniu „Przeczytaj jeszcze raz” przy wiadomości. Można z niego znowu spokojnie korzystać.",
-  "wymaga": "kompan"}
+  "wymaga": "kompan"},
+ {"id": "2026-12-09-wynik-aktualizacji",
+  "data": "2026-12-09",
+  "tekst": "Przy starcie AP usłyszysz, czy zainstalowano nową wersję. Gdy nie uda się sprawdzić nowości, AP spróbuje znowu przy następnym starcie."}
 ]

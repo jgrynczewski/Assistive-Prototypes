@@ -393,6 +393,129 @@ def oznacz_powtorki(grupy, stan, dzis):
     return grupy
 
 
+# --- daily counter of the AI (ablelab-plany #49, #75) -----------------------
+#
+# One JSON line per Polish day with AI answers in STAN_DIR/liczniki.jsonl, in
+# the format of the work loop's counters (ablelab-plany petla/liczniki.jsonl)
+# and of ap-gra tools/liczniki.py:
+#
+#   {"agent": "user.log_analyst", "time": "2026-12-12T07:40:12Z", "model": "claude-haiku-5-5",
+#    "tokens": {"input": ..., "output": ..., "cache_read": ..., "cache_write": ...},
+#    "usd": 0.0012, "runs": 1, "done": "1 odpowiedzi AI", "session": null, "day": "2026-12-12"}
+#
+# Numbers only (tokens from the API's "usage"), nothing of the logs. The day
+# being counted waits in STAN_DIR/liczniki_dzien.json; finished days go to
+# the file at the next run, each once. Nothing is sent anywhere.
+
+COUNTER_AGENT = "user.log_analyst"
+COUNTERS_FILE = "liczniki.jsonl"
+COUNTER_DAYS_FILE = "liczniki_dzien.json"
+# API "usage" fields -> the counter's tokens
+USAGE_TOKENS = (
+    ("input_tokens", "input"),
+    ("output_tokens", "output"),
+    ("cache_read_input_tokens", "cache_read"),
+    ("cache_creation_input_tokens", "cache_write"),
+)
+# USD per million tokens: input, output, cache read, cache write - as in ap-gra
+# kompan/koszty.py (platform.claude.com/docs/en/about-claude/pricing, 2026-11-08).
+# Another model: "usd" is null rather than a guess.
+PRICES = {
+    "claude-haiku-5-5": {"input": 0.10, "output": 0.50, "cache_read": 0.01, "cache_write": 0.125},
+    "claude-sonnet-5-5": {"input": 2.0, "output": 10.0, "cache_read": 0.10, "cache_write": 2.50},
+    "claude-opus-5-5": {"input": 4.0, "output": 20.0, "cache_read": 0.20, "cache_write": 5.0},
+}
+
+
+def _read_counter_days(stan_dir):
+    path = os.path.join(stan_dir, COUNTER_DAYS_FILE)
+    if os.path.isfile(path):
+        try:
+            f = open(path)
+            try:
+                days = json.load(f)
+            finally:
+                f.close()
+            if isinstance(days, dict):
+                return days
+        except (IOError, OSError, ValueError):
+            pass
+    return {}
+
+
+def _write_counter_days(stan_dir, days):
+    if not os.path.isdir(stan_dir):
+        os.makedirs(stan_dir)
+    path = os.path.join(stan_dir, COUNTER_DAYS_FILE)
+    tmp = path + ".tmp"
+    f = open(tmp, "w")
+    try:
+        json.dump(days, f, indent=2, sort_keys=True)
+    finally:
+        f.close()
+    os.rename(tmp, path)
+
+
+def answer_usd(model, tokens):
+    """USD of one answer, or None for a model without a known price."""
+    prices = PRICES.get(model)
+    if prices is None:
+        return None
+    return sum(prices[k] * tokens[k] for k in prices) / 1000000.0
+
+
+def count_answer(stan_dir, model, usage, now=None, utc_now=None):
+    """Adds one AI answer (the API's "usage") to the sums of its day."""
+    now = now or datetime.now()
+    utc_now = utc_now or datetime.utcnow()
+    tokens = {}
+    for field, key in USAGE_TOKENS:
+        tokens[key] = int((usage or {}).get(field) or 0)
+    days = _read_counter_days(stan_dir)
+    day = days.setdefault(now.strftime("%Y-%m-%d"), {
+        "models": {}, "tokens": dict((key, 0) for _, key in USAGE_TOKENS),
+        "usd": 0.0, "runs": 0, "time": None})
+    day["models"][model] = day["models"].get(model, 0) + 1
+    for key in tokens:
+        day["tokens"][key] += tokens[key]
+    usd = answer_usd(model, tokens)
+    day["usd"] = None if usd is None or day["usd"] is None else day["usd"] + usd
+    day["runs"] += 1
+    day["time"] = utc_now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    _write_counter_days(stan_dir, days)
+
+
+def counter_line(day, totals):
+    models = sorted(totals["models"].items(), key=lambda m: (-m[1], m[0]))
+    usd = totals["usd"]
+    return {"agent": COUNTER_AGENT, "time": totals["time"],
+            "model": ", ".join(model for model, _ in models),
+            "tokens": totals["tokens"], "usd": None if usd is None else round(usd, 6),
+            "runs": totals["runs"], "done": "{0} odpowiedzi AI".format(totals["runs"]),
+            "session": None, "day": day}
+
+
+def flush_counters(stan_dir, today):
+    """Appends the finished days (before `today`) to liczniki.jsonl; returns the new lines."""
+    days = _read_counter_days(stan_dir)
+    finished = sorted(d for d in days if d < today)
+    if not finished:
+        return []
+    lines = [counter_line(d, days[d]) for d in finished]
+    f = open(os.path.join(stan_dir, COUNTERS_FILE), "a")
+    try:
+        for entry in lines:
+            f.write(json.dumps(entry, sort_keys=True) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    finally:
+        f.close()
+    for d in finished:
+        del days[d]
+    _write_counter_days(stan_dir, days)
+    return lines
+
+
 # --- wniosek -----------------------------------------------------------------
 
 def zbuduj_skrot(grupy, koszty_modelu, koszty_suma, delta_h):
@@ -475,6 +598,10 @@ def wniosek_ai(skrot, cfg):
         if isinstance(tresc, bytes):
             tresc = tresc.decode("utf-8", "replace")
         dane = json.loads(tresc)
+        try:                           # the counter never stops the analyst
+            count_answer(cfg["STAN_DIR"], cfg.get("MODEL", "claude-haiku-5-5"), dane.get("usage"))
+        except (IOError, OSError, ValueError, TypeError, AttributeError):
+            pass
         czesci = dane.get("content", [])
         teksty = [c.get("text", "") for c in czesci if c.get("type") == "text"]
         wynik = "\n".join(t for t in teksty if t).strip()
@@ -594,6 +721,11 @@ def main(argv):
     now = teraz()
     dzis = now.strftime("%Y-%m-%d")
     stan = wczytaj_stan(cfg["STAN_DIR"])
+    if not dry:
+        try:                           # the counter never stops the analyst
+            flush_counters(cfg["STAN_DIR"], dzis)
+        except (IOError, OSError, ValueError, KeyError, TypeError):
+            log("Licznik AI: nie udalo sie zapisac zakonczonych dni.")
     od_dt, delta_h = okno_od(stan, cfg, now)
 
     imiona = zbuduj_slownik_imion(cfg["DANE_DIR"])

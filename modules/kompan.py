@@ -62,9 +62,12 @@ def error_text(error):
     return u'Wystąpił błąd Kompana.'
 
 
-def open_kompan(parent):
+def open_kompan(parent, begin=None):
     """Kafelek KOMPAN: sprawdz serwer, pobierz nagrania przyciskow, pokaz
-    plansze. parent.stoper jest zatrzymany przez wywolujacego."""
+    plansze. parent.stoper jest zatrzymany przez wywolujacego.
+    begin - from the "Wiersze" board (modules/wiersze.py): a call starting
+    the conversation right away (e.g. kompan_client.poem_start), without the
+    entry screen; ZAKOŃCZ goes back to that board."""
 
     def load():
         health = kompan_client.health()
@@ -82,7 +85,7 @@ def open_kompan(parent):
             say(u'Kompan nie jest jeszcze włączony.')
             resume(parent)
             return
-        KompanBoard(parent, health).Show(True)
+        KompanBoard(parent, health, begin).Show(True)
         parent.Hide()
 
     def on_error(e):
@@ -117,7 +120,7 @@ class KompanBoard(gra.NarratedBoard):
 
     title = 'AP Kompan'
 
-    def __init__(self, parent, health):
+    def __init__(self, parent, health, begin=None):
         global ACTIVE
         ACTIVE = True
         self.latest = health.get('ostatnia')
@@ -160,7 +163,10 @@ class KompanBoard(gra.NarratedBoard):
         for button in bottom:
             self.windows[button['key']].SetFont(font)
 
-        if self.mailNews:
+        if begin:
+            self.setButtons([], ['ZAKONCZ'])
+            self.request(begin)
+        elif self.mailNews:
             self.showMailNews()
         elif self.latest:
             self.showEntry()

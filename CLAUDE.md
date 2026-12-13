@@ -20,7 +20,7 @@ Aplikacja dla osób komunikujących się jednym przełącznikiem lub eyetrackere
 ## Inne dokumenty
 - `AT_YOUTUBE_PLAN.md`, `AT_YOUTUBE_PROGRESS.md` - moduł YouTube (`modules/youtube_menu.py`, `modules/youtube2.py`, `modules/at_youtube.py`; film w tle - `modules/background.py`)
 - `GRA_PLAN.md` - gry (`gra_client.py`, `modules/gra.py`, `modules/scenka.py`, `modules/przygody.py` - plansza GRY PRZYGODOWE; `kreator_client.py`, `modules/kreator.py` - rozmowa z AI o nowej grze); `modules/board.py` - wspólna plansza ze skanowaniem (Wicero, gra)
-- `KOMPAN_PLAN.md` - moduł Kompan (plan i testy K1-K12)
+- `KOMPAN_PLAN.md` - moduł Kompan (plan i testy K1-K12); kafel WIERSZE na planszy NOWE (wiersze z Kompanem, nazwa kafla z `~/.ap/local_settings.json`, klucz `poems_tile`) - `modules/wiersze.py`, logika `poems.py`, testy `test_poems.py`
 - `SYNTEZATOR.md` - głos AP (`milena_say` → Piper mc_speech)
 - **„Co nowego”** - ekran powitalny przy starcie AP (`modules/powitanie.py`, logika `co_nowego.py`, testy `test_co_nowego.py`, lista nowości `co_nowego.json`). **Każda zmiana widoczna dla użytkownika kończy się wpisem w `co_nowego.json`** (najwyżej dwa krótkie zdania, prosty język, bez form rodzajowych); przed aktualizacją komputera z AP nowe wpisy do akceptacji właściciela. Plan i testy ręczne: `../ablelab-plany/watki/co-nowego.md`
 - `IOT_INTEGRATION_PLAN.md` - moduł IoT (`iot_client.py`, `modules/iot.py`)

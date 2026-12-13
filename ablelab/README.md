@@ -56,6 +56,8 @@ Opcjonalnie: konfiguracja w `/etc/ablelab/aktualizacja.conf` (patrz `aktualizacj
 5. Wniosek (tylko gdy są błędy): z osobnym kluczem API doprecyzowuje go AI (tani model, limit po stronie właściciela); bez klucza/offline — wniosek heurystyczny.
 6. Wysyłka `z:radek` przez REST (bez `gh`, token `/etc/ablelab/token`). Bez sieci/tokenu payload ląduje w `~/.ablelab/kolejka/` i idzie przy następnym uruchomieniu.
 
+7. **Licznik AI** (ablelab-plany #75): każda odpowiedź AI dopisuje swoje tokeny i koszt do sum dnia (`~/.ablelab/liczniki_dzien.json`); zakończone dni trafiają przy następnym uruchomieniu do `~/.ablelab/liczniki.jsonl`, jedna linia na dzień, w formacie liczników pętli (agent `user.log_analyst`, jak Kompan i kreator w ap-gra `tools/liczniki.py`). Same liczby, nic nie jest wysyłane.
+
 Konfiguracja: `/etc/ablelab/analityk.conf` (patrz `analityk.conf.example`).
 
 ### Wdrożenie (właściciel)

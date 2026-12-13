@@ -18,6 +18,11 @@ import json
 import logging
 import os
 
+try:
+    TEXT_TYPES = (basestring,)  # Python 2.7 (AP computers)
+except NameError:
+    TEXT_TYPES = (str,)  # Python 3 (tests on the development computer)
+
 _log = logging.getLogger('gra')
 
 LOCAL_FILE = os.path.join(os.path.expanduser('~'), '.ap', 'local_settings.json')
@@ -43,9 +48,9 @@ def tile_label(path=LOCAL_FILE):
         with io.open(path, encoding='utf-8') as f:
             label = json.load(f).get(TILE_KEY)
     except (IOError, OSError, ValueError, AttributeError) as e:
-        _log.error('wiersze - ustawienie lokalne %s: %r', path, e)
+        _log.error('poems - local setting %s: %r', path, e)
         return DEFAULT_LABEL
-    if not label or not label.strip():
+    if not isinstance(label, TEXT_TYPES) or not label.strip():
         return DEFAULT_LABEL
     return u' '.join(label.split())[:MAX_LABEL]
 

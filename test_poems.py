@@ -34,6 +34,10 @@ class TileLabelTest(unittest.TestCase):
         self.assertEqual(poems.tile_label(self.path), u'WIERSZE')
         self.write(u'[]')
         self.assertEqual(poems.tile_label(self.path), u'WIERSZE')
+        self.write(u'{"poems_tile": 5}')
+        self.assertEqual(poems.tile_label(self.path), u'WIERSZE')
+        self.write(u'{"poems_tile": ["A"]}')
+        self.assertEqual(poems.tile_label(self.path), u'WIERSZE')
 
     def test_too_long_name_is_cut(self):
         self.write(json.dumps({'poems_tile': u'A' * 40}))

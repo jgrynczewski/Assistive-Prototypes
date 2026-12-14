@@ -126,7 +126,7 @@ class nowe( wx.Frame ):
         #-------------------------------------------------------------------------        
         def initializeBitmaps(self):
             
-            labelFiles = [ self.pathToAP + item for item in [ 'icons/modules/iot.png', 'icons/modules/youtube1.png', 'icons/modules/wicero.png', 'icons/modules/odtwarzacz.png', 'icons/modules/kompan.png', None, 'icons/modules/puste.png', 'icons/back.png'] ]
+            labelFiles = [ item and self.pathToAP + item for item in [ 'icons/modules/iot.png', 'icons/modules/youtube1.png', 'icons/modules/wicero.png', 'icons/modules/odtwarzacz.png', 'icons/modules/kompan.png', None, 'icons/modules/puste.png', 'icons/back.png'] ]
 
             self.labelbitmaps = { }
             for index in xrange( len(self.labels) ):
@@ -153,6 +153,8 @@ class nowe( wx.Frame ):
             dc.SetTextForeground( self.textColour )
             dc.DrawText( text, int( ( width - textWidth ) / 2 ), int( ( height - textHeight ) / 2 ) )
             dc.SelectObject( wx.NullBitmap )
+            # Transparent background, like the icons: the whole tile shows the scanning colour
+            bitmap.SetMask( wx.Mask( bitmap, self.backgroundColour ) )
             return bitmap
 
         #-------------------------------------------------------------------------

@@ -12,10 +12,10 @@ Wątek: [`ablelab-plany/watki/petla-pracy.md`](https://github.com/jgrynczewski/a
 
 1. Czeka na sieć (`nm-online`, domyślnie 30 s); bez sieci — start bez aktualizacji.
 2. Sprawdza AP i ap-gra: czy na `origin/main` jest nowsza wersja, którą da się zaciągnąć `--ff-only`. Lokalne zmiany albo rozjazd → pomija repo (zostaje stara wersja), zapisuje ostrzeżenie. Nieudany `git fetch` (sieć według NetworkManagera już jest, a GitHub jeszcze nie odpowiada) ponawia do 6 razy co 10 s (`FETCH_TRIES`, `FETCH_WAIT`).
-3. Jeśli jest aktualizacja: mówi „Instaluję nowości", robi **kopię `dane-kompan`** (`~/kopie-kompan/`), `git merge --ff-only`.
+3. Jeśli jest aktualizacja: mówi „Instaluję nowości", robi **kopię `dane-kompan`** (`~/kopie-kompan/`), `git merge --ff-only`. Kopia jest bez `nagrania/` (nagrania narratora, ponad 90% danych; robią się od nowa z tekstów). Plik zmieniony w trakcie kopiowania to wpis w logu, a nie błąd: Kompan wtedy działa.
 4. Gdy zmienił się ap-gra: przebudowa obrazu (`docker compose build ap-gra`) i restart kontenerów (`docker compose up -d`).
 5. **Testy dymne:** pliki AP zmienione przez tę aktualizację się kompilują (`python -m py_compile`, nie całe repo — są w nim pliki py3/w budowie, których AP nie używa), Kompan odpowiada na `/v1/kompan/health`.
-6. **Przy każdym błędzie: cofnięcie** do poprzedniej wersji (`git reset --hard` + odbudowa starego obrazu) i zgłoszenie.
+6. **Przy każdym błędzie: cofnięcie** do poprzedniej wersji (`git reset --hard` + odbudowa starego obrazu) i zgłoszenie. Tak samo, gdy skończy się limit czasu (`timeout 180`): AP startuje dopiero po cofnięciu, więc start może wtedy potrwać dłużej.
 
 **Wynik dla AP:** `~/.ablelab/update_result.json` (`ok`, `rolled_back`, `no_network`, `no_change` i licznik kolejnych startów bez połączenia). AP przy starcie mówi raz jedno zdanie przed „Co nowego” (`co_nowego.py` → `update_notice`): zainstalowano / nie udało się, działa poprzednia wersja / nie udało się sprawdzić nowości (to ostatnie najwyżej raz dziennie). Przy `no_change` cisza. Po 3 startach z rzędu bez połączenia (`NET_REPORT`) zgłoszenie do pętli (jak przy błędzie aktualizacji).
 
@@ -55,6 +55,8 @@ Opcjonalnie: konfiguracja w `/etc/ablelab/aktualizacja.conf` (patrz `aktualizacj
 4. **Brak błędów w oknie = cisza:** bez zapytania do AI i bez zgłoszenia (okno się przesuwa, kolejka i tak jest wysyłana).
 5. Wniosek (tylko gdy są błędy): z osobnym kluczem API doprecyzowuje go AI (tani model, limit po stronie właściciela); bez klucza/offline — wniosek heurystyczny.
 6. Wysyłka `z:radek` przez REST (bez `gh`, token `/etc/ablelab/token`). Bez sieci/tokenu payload ląduje w `~/.ablelab/kolejka/` i idzie przy następnym uruchomieniu.
+
+7. **Licznik AI** (ablelab-plany #75): każda odpowiedź AI dopisuje swoje tokeny i koszt do sum dnia (`~/.ablelab/liczniki_dzien.json`); zakończone dni trafiają przy następnym uruchomieniu do `~/.ablelab/liczniki.jsonl`, jedna linia na dzień, w formacie liczników pętli (agent `user.log_analyst`, jak Kompan i kreator w ap-gra `tools/liczniki.py`). Same liczby, nic nie jest wysyłane.
 
 Konfiguracja: `/etc/ablelab/analityk.conf` (patrz `analityk.conf.example`).
 

@@ -4,6 +4,7 @@
 
 from __future__ import print_function
 
+import json
 import os
 import shutil
 import sys
@@ -189,6 +190,80 @@ class TestKolejka(unittest.TestCase):
         cfg["STAN_DIR"] = self.d
         sc = A.do_kolejki(cfg, {"title": "t", "body": "b", "labels": ["z:radek"]})
         self.assertTrue(os.path.isfile(sc))
+
+
+class TestCounter(unittest.TestCase):
+    """Daily AI counter (ablelab-plany #75): numbers only, finished days once."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def _lines(self):
+        path = os.path.join(self.d, A.COUNTERS_FILE)
+        if not os.path.exists(path):
+            return []
+        f = open(path)
+        try:
+            return [json.loads(l) for l in f if l.strip()]
+        finally:
+            f.close()
+
+    def test_day_sums_go_to_the_file_once_the_day_is_over(self):
+        usage = {"input_tokens": 1000, "output_tokens": 200, "cache_read_input_tokens": 0,
+                 "cache_creation_input_tokens": 0}
+        A.count_answer(self.d, "claude-haiku-5-5", usage, datetime(2026, 12, 12, 8, 0),
+                       datetime(2026, 12, 12, 7, 0))
+        A.count_answer(self.d, "claude-haiku-5-5", usage, datetime(2026, 12, 12, 20, 0),
+                       datetime(2026, 12, 12, 19, 0))
+        self.assertEqual(A.flush_counters(self.d, "2026-12-12"), [])  # the day is not over
+        A.flush_counters(self.d, "2026-12-13")
+        A.flush_counters(self.d, "2026-12-13")                          # written only once
+        lines = self._lines()
+        self.assertEqual(len(lines), 1)
+        line = lines[0]
+        self.assertEqual(line["agent"], "user.log_analyst")
+        self.assertEqual(line["day"], "2026-12-12")
+        self.assertEqual(line["time"], "2026-12-12T19:00:00Z")
+        self.assertEqual(line["model"], "claude-haiku-5-5")
+        self.assertEqual(line["tokens"], {"input": 2000, "output": 400, "cache_read": 0, "cache_write": 0})
+        self.assertAlmostEqual(line["usd"], 0.0004)
+        self.assertEqual(line["runs"], 2)
+        self.assertEqual(sorted(line.keys()), sorted(
+            ["agent", "time", "model", "tokens", "usd", "runs", "done", "session", "day"]))
+
+    def test_unknown_model_has_no_usd(self):
+        A.count_answer(self.d, "claude-nowy", {"input_tokens": 10, "output_tokens": 5},
+                       datetime(2026, 12, 12, 8, 0), datetime(2026, 12, 12, 7, 0))
+        A.flush_counters(self.d, "2026-12-13")
+        self.assertIsNone(self._lines()[0]["usd"])
+
+    def test_ai_answer_is_counted(self):
+        key = os.path.join(self.d, "key")
+        f = open(key, "w")
+        f.write("k")
+        f.close()
+
+        class Answer(object):
+            def read(self):
+                return json.dumps({"model": "claude-haiku-5-5",
+                                   "content": [{"type": "text", "text": "- sprawdzic"}],
+                                   "usage": {"input_tokens": 300, "output_tokens": 50}}).encode("utf-8")
+        original = A.urlopen
+        A.urlopen = lambda *a, **k: Answer()
+        try:
+            text = A.wniosek_ai("skrot", {"KLUCZ_API_FILE": key, "STAN_DIR": self.d,
+                                          "MODEL": "claude-haiku-5-5"})
+        finally:
+            A.urlopen = original
+        self.assertEqual(text, "- sprawdzic")
+        days = A._read_counter_days(self.d)
+        self.assertEqual(len(days), 1)
+        totals = list(days.values())[0]
+        self.assertEqual(totals["runs"], 1)
+        self.assertEqual(totals["tokens"]["input"], 300)
 
 
 class TestDryRun(unittest.TestCase):

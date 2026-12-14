@@ -30,7 +30,8 @@ from pygame import mixer
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import iot_client
-from modules import iot, at_youtube, youtube_menu, wicero, background, kompan
+from modules import iot, at_youtube, youtube_menu, wicero, background, kompan, wiersze
+import poems
 
 #=============================================================================
 class nowe( wx.Frame ):
@@ -78,13 +79,15 @@ class nowe( wx.Frame ):
 			except ValueError:
 				setattr(self, item[:item.find('=')], item[item.find('=')+1:])			
 
-                self.labels = 'IOT YOUTUBE WICERO ODTWARZACZ KOMPAN EXIT'.split( )
+                # WIERSZE - poems written with Kompan (modules/wiersze.py); the name from a local setting
+                self.labels = 'IOT YOUTUBE WICERO ODTWARZACZ KOMPAN WIERSZE PUSTE EXIT'.split( )
+                self.poemsLabel = poems.tile_label( )
 
                 self.flag = 'row'
                 self.pressFlag = False
 
                 self.numberOfRows = [ 2 ]
-                self.numberOfColumns = [ 3 ]
+                self.numberOfColumns = [ 4 ]
                 self.maxRows = [ 3 * item for item in self.numberOfRows ]
                 self.maxColumns = [ 2 * item for item in self.numberOfColumns ]
 
@@ -123,11 +126,36 @@ class nowe( wx.Frame ):
         #-------------------------------------------------------------------------        
         def initializeBitmaps(self):
             
-            labelFiles = [ self.pathToAP + item for item in [ 'icons/modules/iot.png', 'icons/modules/youtube1.png', 'icons/modules/wicero.png', 'icons/modules/odtwarzacz.png', 'icons/modules/kompan.png', 'icons/back.png'] ]
+            labelFiles = [ item and self.pathToAP + item for item in [ 'icons/modules/iot.png', 'icons/modules/youtube1.png', 'icons/modules/wicero.png', 'icons/modules/odtwarzacz.png', 'icons/modules/kompan.png', None, 'icons/modules/puste.png', 'icons/back.png'] ]
 
             self.labelbitmaps = { }
             for index in xrange( len(self.labels) ):
+                    if self.labels[index] == 'WIERSZE':
+                            continue
                     self.labelbitmaps[ self.labels[index] ] = wx.BitmapFromImage( wx.ImageFromStream( open(labelFiles[index], "rb") ) )
+            # WIERSZE: no icon - the name as text, the size of the KOMPAN tile
+            self.labelbitmaps[ 'WIERSZE' ] = self.textBitmap( self.poemsLabel, ( self.labelbitmaps[ 'KOMPAN' ].GetWidth( ), self.labelbitmaps[ 'KOMPAN' ].GetHeight( ) ) )
+
+        def textBitmap(self, text, size):
+            width, height = size
+            bitmap = wx.EmptyBitmap( width, height )
+            dc = wx.MemoryDC( )
+            dc.SelectObject( bitmap )
+            dc.SetBackground( wx.Brush( self.backgroundColour ) )
+            dc.Clear( )
+            fontSize = self.tableFontSize
+            while True:
+                    dc.SetFont( wx.Font( fontSize, wx.SWISS, wx.NORMAL, wx.BOLD ) )
+                    textWidth, textHeight = dc.GetTextExtent( text )
+                    if textWidth <= width * 0.9 or fontSize <= 8:
+                            break
+                    fontSize -= 2
+            dc.SetTextForeground( self.textColour )
+            dc.DrawText( text, int( ( width - textWidth ) / 2 ), int( ( height - textHeight ) / 2 ) )
+            dc.SelectObject( wx.NullBitmap )
+            # Transparent background, like the icons: the whole tile shows the scanning colour
+            bitmap.SetMask( wx.Mask( bitmap, self.backgroundColour ) )
+            return bitmap
 
         #-------------------------------------------------------------------------
         def createGui(self):
@@ -408,6 +436,11 @@ class nowe( wx.Frame ):
                                         # Sprawdza serwer w tle, potem chowa nowe i pokazuje plansze
                                         kompan.open_kompan( self )
 
+                                    elif label == 'WIERSZE':
+                                        self.stoper.Stop( )
+                                        # Loads the poems in the background, then hides nowe and shows the board
+                                        wiersze.open_wiersze( self )
+
                                     elif label == 'EXIT':
                                         if self.pressSound.lower() == 'voice':
                                                 self.powrotSound.play()
@@ -527,6 +560,8 @@ class nowe( wx.Frame ):
                                                             self.kompanSound.play()
                                                         else:
                                                             wicero.say( u'Kompan' )
+                                                    if (b.Name == "WIERSZE"):
+                                                        wicero.say( self.poemsLabel )
                                                     if (b.Name == "EXIT"):
                                                         self.powrotSound.play()
                                                     if (b.Name == "PUSTE"):

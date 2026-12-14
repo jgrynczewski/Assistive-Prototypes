@@ -34,6 +34,16 @@ def start():
     return _request('POST', '/v1/kompan/rozmowy')
 
 
+def poem_start(poem, goal=None):
+    """Board "Wiersze": a conversation about a poem - poem "nowy" (NAPISZ
+    WIERSZ) or the id of a saved one (POPRAW Z KOMPANEM); goal "wyslij" -
+    WYŚLIJ KOMUŚ (Kompan asks to whom, the poem goes as it is)."""
+    body = {'wiersz': poem}
+    if goal:
+        body['cel'] = goal
+    return _request('POST', '/v1/kompan/rozmowy', body)
+
+
 def state(cid):
     return _request('GET', '/v1/kompan/rozmowy/%s' % cid)
 
@@ -94,3 +104,19 @@ def notifications(startup=False):
 
 def audio_file(audio):
     return gra_client.audio_file(audio, BASE_URL)
+
+
+def poems():
+    """Board "Wiersze": [{"id", "tytul", "utworzono", "zmieniono", "wersje"}], newest first."""
+    return _request('GET', '/v1/kompan/wiersze')['wiersze']
+
+
+def poem(pid):
+    """The whole poem: {"id", "tytul", "tekst", ...}."""
+    return _request('GET', '/v1/kompan/wiersze/%s' % pid)
+
+
+def remove_poem(pid):
+    """USUŃ after Tak: the server keeps the file in wiersze/usuniete/; returns
+    the list like poems()."""
+    return _request('POST', '/v1/kompan/wiersze/%s/usun' % pid)['wiersze']

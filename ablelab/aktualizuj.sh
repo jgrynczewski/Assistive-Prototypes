@@ -21,6 +21,9 @@ if [ -z "${ABLELAB_REEXEC:-}" ]; then
     tmp=$(mktemp /tmp/ablelab-aktualizuj.XXXXXX) || exit 0
     if cp "$0" "$tmp"; then
         ABLELAB_REEXEC=1; export ABLELAB_REEXEC
+        # The time limit (timeout 180) stops the whole group: wait for the copy,
+        # it goes back to the old version first (on_time_limit), then AP starts
+        trap : TERM
         sh "$tmp" "$@"; rc=$?
         rm -f "$tmp"
         exit $rc
@@ -62,6 +65,7 @@ say() { command -v milena_say >/dev/null 2>&1 && milena_say "$1" >/dev/null 2>&1
 
 # stan do raportu i cofania
 AP_OLD=""; APGRA_OLD=""; APGRA_UPDATED=0; BACKUP=""
+STEP="sprawdzanie nowosci"
 
 # --- pomocnicze -------------------------------------------------------------
 
@@ -163,6 +167,34 @@ urllib.request.urlopen(req,timeout=20).read()
 PY
 }
 
+# timeout (start_pisak.sh) ran out: never silent and never half updated
+on_time_limit() {
+    trap '' TERM
+    log "PRZERWANE przez limit czasu, krok: $STEP."
+    [ -n "$BACKUP" ] && rm -f "$BACKUP.part"
+    [ -n "$AP_OLD$APGRA_OLD" ] && cofnij
+    raport "Aktualizacja nieudana: limit czasu" "Aktualizacja nie zmiescila sie w limicie czasu (krok: $STEP). Dziala poprzednia wersja." "z:radek,czeka-na-ciebie"
+    save_result rolled_back
+    exit 0
+}
+trap on_time_limit TERM
+
+# The copy of Kompan's data to $BACKUP. Without nagrania/ (the narrator's
+# recordings, over 90% of the data): they are made from the texts again.
+# Kompan works meanwhile, so "file changed as we read it" (tar exit code 1) is
+# normal - only a real error (2 and more) stops the update.
+backup_data() {
+    name=$(basename "$DANE_DIR")
+    errors=$(tar czf "$BACKUP.part" --anchored --exclude="$name/nagrania" \
+        -C "$(dirname "$DANE_DIR")" "$name" 2>&1); rc=$?
+    [ -n "$errors" ] && log "Kopia danych, tar ($rc): $(echo "$errors" | head -n 3 | tr '\n' ' ')"
+    if [ "$rc" -le 1 ] && mv -f "$BACKUP.part" "$BACKUP"; then
+        return 0
+    fi
+    rm -f "$BACKUP.part"
+    return 1
+}
+
 # --- start ------------------------------------------------------------------
 
 # 1. siec
@@ -207,9 +239,10 @@ say "Instaluje nowosci. Chwileczke."
 
 # 2. kopia danych Kompana
 if [ -d "$DANE_DIR" ]; then
+    STEP="kopia danych"
     mkdir -p "$KOPIE_DIR" 2>/dev/null
     BACKUP="$KOPIE_DIR/dane-kompan-$(date '+%Y-%m-%d-%H%M').tgz"
-    if tar czf "$BACKUP" -C "$(dirname "$DANE_DIR")" "$(basename "$DANE_DIR")" 2>/dev/null; then
+    if backup_data; then
         log "Kopia danych: $BACKUP"
     else
         log "BLAD kopii danych - przerywam, nie aktualizuje."
@@ -220,6 +253,7 @@ if [ -d "$DANE_DIR" ]; then
 fi
 
 # 3. zapamietaj stare wersje i zrob ff-merge
+STEP="pobranie nowej wersji"
 [ "$ap_stan" = update ]    && AP_OLD=$(cd "$AP_DIR" && git rev-parse HEAD)
 [ "$apgra_stan" = update ] && APGRA_OLD=$(cd "$APGRA_DIR" && git rev-parse HEAD)
 
@@ -243,6 +277,7 @@ fi
 
 # 4. przebudowa obrazu ap-gra i restart kontenerow (gdy ap-gra sie zmienil)
 if [ "$APGRA_UPDATED" = 1 ]; then
+    STEP="przebudowa ap-gra"
     if ! ( cd "$APGRA_DIR" && docker compose build ap-gra >/dev/null 2>&1 && docker compose up -d >/dev/null 2>&1 ); then
         log "BLAD: ap-gra build/up"; cofnij
         raport "Aktualizacja nieudana: ap-gra build" "Przebudowa obrazu ap-gra albo restart kontenerow nie przeszly. Cofnieto." "z:radek,czeka-na-ciebie"
@@ -252,6 +287,7 @@ if [ "$APGRA_UPDATED" = 1 ]; then
 fi
 
 # 5. testy dymne
+STEP="testy dymne"
 bledy=""
 # AP: kompilujemy tylko pliki, ktore ta aktualizacja zmienila (plus ap.py i
 # reader.py dla pewnosci). NIE cale repo - sa w nim pliki py3 / w budowie
@@ -282,7 +318,8 @@ if [ -n "$bledy" ]; then
     exit 0
 fi
 
-# 6. sukces
+# 6. sukces (from here the limit changes nothing)
+trap '' TERM
 opis="Zainstalowano nowa wersje przy starcie."
 [ -n "$AP_OLD" ]    && opis="$opis AP: $(echo "$AP_OLD" | cut -c1-7) -> $(krotki_sha "$AP_DIR")."
 [ -n "$APGRA_OLD" ] && opis="$opis ap-gra: $(echo "$APGRA_OLD" | cut -c1-7) -> $(krotki_sha "$APGRA_DIR")."

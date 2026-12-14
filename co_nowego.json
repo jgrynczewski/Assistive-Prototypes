@@ -24,5 +24,9 @@
   "wymaga": "kompan"},
  {"id": "2026-12-09-wynik-aktualizacji",
   "data": "2026-12-09",
-  "tekst": "Przy starcie AP usłyszysz, czy zainstalowano nową wersję. Gdy nie uda się sprawdzić nowości, AP spróbuje znowu przy następnym starcie."}
+  "tekst": "Przy starcie AP usłyszysz, czy zainstalowano nową wersję. Gdy nie uda się sprawdzić nowości, AP spróbuje znowu przy następnym starcie."},
+ {"id": "2026-12-14-kompan-otwiera-wiadomosci",
+  "data": "2026-12-14",
+  "tekst": "Gdy w rozmowie z Kompanem wybierzesz przeczytanie wiadomości od kogoś, Kompan od razu ją otworzy. Wcześniej mówił, że wiadomość się nie otwiera. To był błąd Kompana, wiadomości były całe.",
+  "wymaga": "kompan"}
 ]

@@ -1,0 +1,66 @@
+# Compiles AP in Python 2.7 and runs the tests that need no screen, VLC,
+# network or keys - on every PR to main and after a merge (a merge to main
+# installs itself on the user's computer). No secrets; read-only token.
+#
+# Not run here (need wx, VLC, network or keys): test_vlc_control.py,
+# test_vlc_playback.py, test_vlc_stream.py, test_yt_search.py,
+# test_yt_api.py, test_wicero_api.py.
+name: Testy
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Run with python3 (started by AP as separate programs), compiled with python3 below
+      PY3_FILES: >-
+        controllers/tv/base.py
+        unipress_client.py
+        unipress_client2.py
+        modules/unipress_client.py
+        modules/unipress_client2.py
+      # Unfinished, not used by AP
+      SKIPPED_FILES: >-
+        modules/pilots/songPilot_underConstr.py
+      TESTS: >-
+        test_co_nowego.py
+        test_poems.py
+        test_reader.py
+        test_youtube_db.py
+        ablelab/test_aktualizuj.py
+        ablelab/test_analityk.py
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile in Python 2.7, run the tests
+        run: |
+          docker run --rm -e PY3_FILES -e SKIPPED_FILES -e TESTS -v "$PWD":/ap -w /ap python:2.7-slim sh -c '
+            set -e
+            failed=0
+            for f in $(find . -name "*.py" -not -path "./.git/*" | sed "s|^\./||" | sort); do
+              case " $PY3_FILES $SKIPPED_FILES " in *" $f "*) continue ;; esac
+              python -m py_compile "$f" || failed=1
+            done
+            [ "$failed" = 0 ] || { echo "::error::Python 2.7 compilation failed"; exit 1; }
+            for t in $TESTS; do
+              echo "== $t"
+              python "$t"
+            done
+          '
+      - name: Compile the Python 3 files
+        run: |
+          for f in $PY3_FILES; do python3 -m py_compile "$f"; done

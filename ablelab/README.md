@@ -1,6 +1,6 @@
 # ablelab — narzędzia pętli pracy na komputerze użytkownika
 
-Dwa narzędzia „ostatniej mili" pętli (etap 3): `aktualizuj.sh` (auto-aktualizacja na starcie, P3.1) i `analityk.py` (lokalny analityk logów, P3.3).
+Narzędzia „ostatniej mili" pętli (etap 3): `aktualizuj.sh` (auto-aktualizacja na starcie, P3.1), `analityk.py` (lokalny analityk logów, P3.3) i `send_counters.py` (wysyłka liczników agentów AI, ablelab-plany #87).
 
 ## aktualizuj.sh — auto-aktualizacja na starcie (P3.1)
 
@@ -56,7 +56,7 @@ Opcjonalnie: konfiguracja w `/etc/ablelab/aktualizacja.conf` (patrz `aktualizacj
 5. Wniosek (tylko gdy są błędy): z osobnym kluczem API doprecyzowuje go AI (tani model, limit po stronie właściciela); bez klucza/offline — wniosek heurystyczny.
 6. Wysyłka `z:radek` przez REST (bez `gh`, token `/etc/ablelab/token`). Bez sieci/tokenu payload ląduje w `~/.ablelab/kolejka/` i idzie przy następnym uruchomieniu.
 
-7. **Licznik AI** (ablelab-plany #75): każda odpowiedź AI dopisuje swoje tokeny i koszt do sum dnia (`~/.ablelab/liczniki_dzien.json`); zakończone dni trafiają przy następnym uruchomieniu do `~/.ablelab/liczniki.jsonl`, jedna linia na dzień, w formacie liczników pętli (agent `user.log_analyst`, jak Kompan i kreator w ap-gra `tools/liczniki.py`). Same liczby, nic nie jest wysyłane.
+7. **Licznik AI** (ablelab-plany #75): każda odpowiedź AI dopisuje swoje tokeny i koszt do sum dnia (`~/.ablelab/liczniki_dzien.json`); zakończone dni trafiają przy następnym uruchomieniu do `~/.ablelab/liczniki.jsonl`, jedna linia na dzień, w formacie liczników pętli (agent `user.log_analyst`, jak Kompan i kreator w ap-gra `tools/liczniki.py`). Same liczby; na serwer wysyła je `send_counters.py` (niżej).
 
 Konfiguracja: `/etc/ablelab/analityk.conf` (patrz `analityk.conf.example`).
 
@@ -79,3 +79,19 @@ Konfiguracja: `/etc/ablelab/analityk.conf` (patrz `analityk.conf.example`).
   python3 ablelab/test_analityk.py
   ```
   Działają też pod `python2.7` (zgodność składni z testem dymnym updatera).
+
+## send_counters.py — wysyłka liczników agentów AI (ablelab-plany #87)
+
+Raz na start komputera wysyła zakończone dni z plików `liczniki.jsonl` trzech agentów: Kompan (`~/ap-gra/dane-kompan/`), kreator (`~/ap-gra/dane/`), analityk logów (`~/.ablelab/`) na serwer (`POST <URL>/v1/counters`, nagłówek `X-Klucz`; serwer: repo `wicero`, `functions/liczniki_api.py`). Strona z wykresami czyta je z serwera.
+
+- **Same liczby:** każda linijka składana ze znanych pól (`agent`, `day`, `model`, `tokens`, `usd`, `runs`, `done`, `time`, `quality`), nic z rozmów.
+- **Adres i klucz** w `/etc/ablelab/counters.conf` (patrz `counters.conf.example`). Bez pliku nic nie jest wysyłane.
+- **Stan:** ostatni wysłany dzień na agenta w `~/.ablelab/counters_sent.json`. Brak sieci albo błąd serwera: dni czekają do następnego startu (serwer nie dubluje dnia). Dzień odrzucony przez serwer jako błędny jest pomijany, żeby nie blokował następnych.
+- Python 2.7 i 3, sama biblioteka standardowa; zawsze `exit 0`, nic nie blokuje AP.
+
+**Wdrożenie (właściciel):** plik `/etc/ablelab/counters.conf` z `URL` i `KEY` oraz w `start_pisak.sh`, obok analityka:
+```sh
+( python3 "$HOME/Assistive-Prototypes/ablelab/send_counters.py" >/dev/null 2>&1 & )
+```
+
+**Testy:** `python3 ablelab/send_counters.py --dry-run` (wypisuje, co zostałoby wysłane, nic nie zmienia); jednostkowe offline: `python3 ablelab/test_send_counters.py`.

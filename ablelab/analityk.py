@@ -405,7 +405,7 @@ def oznacz_powtorki(grupy, stan, dzis):
 #
 # Numbers only (tokens from the API's "usage"), nothing of the logs. The day
 # being counted waits in STAN_DIR/liczniki_dzien.json; finished days go to
-# the file at the next run, each once. Nothing is sent anywhere.
+# the file at the next run, each once. send_counters.py sends them (#87).
 
 COUNTER_AGENT = "user.log_analyst"
 COUNTERS_FILE = "liczniki.jsonl"
@@ -464,6 +464,25 @@ def answer_usd(model, tokens):
     return sum(prices[k] * tokens[k] for k in prices) / 1000000.0
 
 
+def _new_day():
+    return {"models": {}, "tokens": dict((key, 0) for _, key in USAGE_TOKENS),
+            "usd": 0.0, "runs": 0, "time": None}
+
+
+def _valid_day(totals):
+    """A day's sums as count_answer writes them; anything else is damaged."""
+    if not isinstance(totals, dict) or not isinstance(totals.get("models"), dict) \
+            or not isinstance(totals.get("tokens"), dict):
+        return False
+    numbers = [totals.get("runs")] + [totals["tokens"].get(key) for _, key in USAGE_TOKENS] \
+        + list(totals["models"].values())
+    if any(isinstance(n, bool) or not isinstance(n, int) for n in numbers):
+        return False
+    usd = totals.get("usd")
+    return (usd is None or (isinstance(usd, (int, float)) and not isinstance(usd, bool))) \
+        and (totals.get("time") is None or isinstance(totals.get("time"), STR_TYPES))
+
+
 def count_answer(stan_dir, model, usage, now=None, utc_now=None):
     """Adds one AI answer (the API's "usage") to the sums of its day."""
     now = now or datetime.now()
@@ -472,9 +491,10 @@ def count_answer(stan_dir, model, usage, now=None, utc_now=None):
     for field, key in USAGE_TOKENS:
         tokens[key] = int((usage or {}).get(field) or 0)
     days = _read_counter_days(stan_dir)
-    day = days.setdefault(now.strftime("%Y-%m-%d"), {
-        "models": {}, "tokens": dict((key, 0) for _, key in USAGE_TOKENS),
-        "usd": 0.0, "runs": 0, "time": None})
+    key_day = now.strftime("%Y-%m-%d")
+    if not _valid_day(days.get(key_day)):  # a damaged day starts again from zero
+        days[key_day] = _new_day()
+    day = days[key_day]
     day["models"][model] = day["models"].get(model, 0) + 1
     for key in tokens:
         day["tokens"][key] += tokens[key]
@@ -501,7 +521,8 @@ def flush_counters(stan_dir, today):
     finished = sorted(d for d in days if d < today)
     if not finished:
         return []
-    lines = [counter_line(d, days[d]) for d in finished]
+    # A damaged day is dropped: it must not stop the later days
+    lines = [counter_line(d, days[d]) for d in finished if _valid_day(days[d])]
     f = open(os.path.join(stan_dir, COUNTERS_FILE), "a")
     try:
         for entry in lines:

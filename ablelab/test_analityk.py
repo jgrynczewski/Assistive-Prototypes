@@ -240,6 +240,21 @@ class TestCounter(unittest.TestCase):
         A.flush_counters(self.d, "2026-12-13")
         self.assertIsNone(self._lines()[0]["usd"])
 
+    def test_damaged_day_stops_neither_counting_nor_later_days(self):
+        A._write_counter_days(self.d, {"2026-12-10": {"runs": 2},
+                                       "2026-12-11": "zepsute"})
+        A.count_answer(self.d, "claude-haiku-5-5", {"input_tokens": 10},
+                       datetime(2026, 12, 11, 8, 0), datetime(2026, 12, 11, 7, 0))
+        A.count_answer(self.d, "claude-haiku-5-5", {"input_tokens": 10},
+                       datetime(2026, 12, 12, 8, 0), datetime(2026, 12, 12, 7, 0))
+        days = A._read_counter_days(self.d)
+        days["2026-12-09"] = {"models": {}, "tokens": {}}
+        A._write_counter_days(self.d, days)
+        lines = A.flush_counters(self.d, "2026-12-13")
+        self.assertEqual([(l["day"], l["runs"]) for l in lines],
+                         [("2026-12-11", 1), ("2026-12-12", 1)])
+        self.assertEqual(A._read_counter_days(self.d), {})
+
     def test_ai_answer_is_counted(self):
         key = os.path.join(self.d, "key")
         f = open(key, "w")

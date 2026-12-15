@@ -1,0 +1,15 @@
+# Wysylka dziennych sum agentow AI na serwer (ablelab-plany #87, send_counters.py).
+# Bez tego pliku (albo bez URL i KEY) nic nie jest wysylane.
+# Skopiuj do /etc/ablelab/counters.conf, uzupelnij i ogranicz odczyt:
+#   sudo chmod 640 /etc/ablelab/counters.conf && sudo chgrp <uzytkownik> /etc/ablelab/counters.conf
+
+# Adres funkcji `liczniki` (z wyniku deployu w repo wicero), bez /v1/counters
+URL=https://europe-central2-wicero-d9a70.cloudfunctions.net/liczniki
+# Klucz: ten sam co sekret LICZNIKI_KLUCZ na serwerze
+KEY=
+
+# Opcjonalnie: gdzie sa pliki licznikow i stan wysylki (domyslne pasuja do komputera uzytkownika)
+# STATE_DIR=~/.ablelab
+# KOMPAN_FILE=~/ap-gra/dane-kompan/liczniki.jsonl
+# CREATOR_FILE=~/ap-gra/dane/liczniki.jsonl
+# ANALYST_FILE=~/.ablelab/liczniki.jsonl

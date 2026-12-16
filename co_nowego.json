@@ -32,5 +32,9 @@
  {"id": "2026-12-14-kompan-otwiera-wiadomosci",
   "data": "2026-12-14",
   "tekst": "Gdy w rozmowie z Kompanem wybierzesz przeczytanie wiadomości od kogoś, Kompan od razu ją otworzy. Wcześniej mówił, że wiadomość się nie otwiera. To był błąd Kompana, wiadomości były całe.",
+  "wymaga": "kompan"},
+ {"id": "2026-12-16-kompan-najpierw-wiadomosci",
+  "data": "2026-12-16",
+  "tekst": "Kompan najpierw pomaga odpowiedzieć na wiadomości, które czekają. Gdy ktoś zada dużo pytań, można odpowiedzieć na kilka, a Kompan zapamięta resztę. Wiersze dalej są w kafelku Wiersze.",
   "wymaga": "kompan"}
 ]

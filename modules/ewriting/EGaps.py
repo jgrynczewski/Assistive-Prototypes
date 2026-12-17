@@ -30,7 +30,7 @@ import subprocess as sp
 import shlex
 from pygame import mixer
 
-import check, spellerCW
+import check, spellerCW, word_audio
 
 #=============================================================================
 class cwiczenia(wx.Frame):
@@ -135,12 +135,6 @@ class cwiczenia(wx.Frame):
 
 		self.pressFlag = False
 
-                if self.PicNr == len( self.WordsList ):
-                        self.PicNr = 0
-
-		self.picture = self.WordsList[ self.PicNr ]
-                self.PicNr += 1
-
 		self.path = self.pathToAP + 'multimedia/ewriting/pictures/'
 
 		if self.control != 'tracker':
@@ -148,7 +142,7 @@ class cwiczenia(wx.Frame):
 		else:
 			event = eval('wx.EVT_BUTTON')
 
-                im = wx.ImageFromStream( open( self.path + self.picture, "rb" ) )
+		im = self.loadNextPicture( )
 
 		x = im.GetWidth( )
 		y = im.GetHeight( )
@@ -233,6 +227,27 @@ class cwiczenia(wx.Frame):
 		self.MakeModal( True ) 
 		self.flaga = 0
 		self.poczatek = True
+
+	#-------------------------------------------------------------------------
+	def loadNextPicture( self ):
+		# The next picture that loads (self.path must be set); a broken file is
+		# skipped and logged, so the exercise never stops on it (ablelab-plany #128)
+		for attempt in range( len( self.WordsList ) ):
+			if self.PicNr >= len( self.WordsList ):
+				self.PicNr = 0
+			self.picture = self.WordsList[ self.PicNr ]
+			self.PicNr += 1
+			try:
+				noLog = wx.LogNull( )
+				with open( self.path + word_audio.to_text( self.picture ), "rb" ) as f:
+					im = wx.ImageFromStream( f )
+				del noLog
+				if im.IsOk( ):
+					return im
+				word_audio.log.error( u'picture %s: cannot be loaded', word_audio.to_text( self.picture ) )
+			except Exception as e:
+				word_audio.log.error( u'picture %s: %r', word_audio.to_text( self.picture ), e )
+		raise IOError( 'no picture can be loaded' )
 
 	#-------------------------------------------------------------------------
 	def createBindings(self):
@@ -428,11 +443,10 @@ class cwiczenia(wx.Frame):
 
 						time.sleep( 1 )
 						self.stoper.Stop( )
-                                                unicodePath = self.pathToAP + u"multimedia/ewriting/voices/" + self.word + u".ogg"
-                                                voice = open(unicodePath, 'rb')
-                                                mixer.music.load( voice )
-						mixer.music.play( )
-						self.stoper4.Start( 2000 )
+						try:
+							word_audio.play_word( self.pathToAP, self.word )
+						finally: # the timer starts even after an error (ablelab-plany #128)
+							self.stoper4.Start( 2000 )
 
 					if 'literuj' in  self.icons[ self.flaga - 1 ]:
                                                 self.stoper.Stop( )
@@ -440,24 +454,8 @@ class cwiczenia(wx.Frame):
                                                 self.stoper.Start( self.timeGap )
 
 						self.stoper.Stop( )
-
-						if (self.word + ".ogg") not in os.listdir( self.pathToAP + u"multimedia/ewriting/spelling/" ):        
-							command = 'sox -m '+ self.pathToAP + 'sounds/phone/' + list( self.WORD )[ 0 ] + '.ogg'
-							ile = 0
-
-							for l in list( self.WORD )[ 1: ]:
-                                                                ile += 2
-                                                                command += ' "|sox ' + self.pathToAP + "sounds/phone/" + l + ".ogg" + ' -p pad ' + str( ile ) + '"'
-
-							command += ' ' + self.pathToAP + 'multimedia/ewriting/spelling/' + self.word + '.ogg'
-							wykonaj = sp.Popen( shlex.split( command.encode("utf-8") ) )
-
-						time.sleep( 1.5 )
-                                                unicodePath = self.pathToAP + u"multimedia/ewriting/spelling/" + self.word + u".ogg"
-                                                voice = open(unicodePath, 'rb')
-						do_literowania = mixer.Sound(voice)
-						do_literowania.play( )
-						self.stoper4.Start( ( do_literowania.get_length( ) + 0.5 ) * 1000 )
+						length = word_audio.spell_word( self.pathToAP, self.word )
+						self.stoper4.Start( ( length + 0.5 ) * 1000 )
 
 					if 'undo' in self.icons[ self.flaga - 1 ]:
                                                 self.stoper.Stop( )
@@ -546,14 +544,12 @@ class cwiczenia(wx.Frame):
 				if self.poczatek:
 					time.sleep( 1 )
 					self.stoper.Stop( )
-
-                                        unicodePath = self.pathToAP + u"multimedia/ewriting/voices/" + self.word + u".ogg"
-                                        voice = open(unicodePath, 'rb')
-					mixer.music.load( voice )
-					mixer.music.play( )
-					time.sleep( 2 )
-					self.stoper.Start( self.timeGap )
 					self.poczatek = False
+					try:
+						word_audio.play_word( self.pathToAP, self.word )
+						time.sleep( 2 )
+					finally: # the timer starts even after an error (ablelab-plany #128)
+						self.stoper.Start( self.timeGap )
 
 				if self.switchSound.lower( ) != 'off' and not( self.checkFlag ):
 					self.switchingSound.play( )

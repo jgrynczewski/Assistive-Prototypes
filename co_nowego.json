@@ -36,5 +36,8 @@
  {"id": "2026-12-16-kompan-najpierw-wiadomosci",
   "data": "2026-12-16",
   "tekst": "Kompan najpierw pomaga odpowiedzieć na wiadomości, które czekają. Gdy ktoś zada dużo pytań, można odpowiedzieć na kilka, a Kompan zapamięta resztę. Wiersze dalej są w kafelku Wiersze.",
-  "wymaga": "kompan"}
+  "wymaga": "kompan"},
+ {"id": "2026-12-17-dziura-nie-staje",
+  "data": "2026-12-17",
+  "tekst": "Ćwiczenie pisania Dziura już się nie zatrzymuje przy niektórych słowach. Gdy brakuje nagrania słowa, przeczyta je głos AP."}
 ]

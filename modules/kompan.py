@@ -146,7 +146,7 @@ class KompanBoard(gra.NarratedBoard):
                                     ('DO_ROZMOWY', 'wroc_do_rozmowy'), ('NOWA', 'nowa_rozmowa'),
                                     ('WYBRALES', 'wybrales'), ('MYSLE', 'mysle'),
                                     ('BLAD', 'blad'), ('LIMIT', 'limit'),
-                                    ('BRAK_INTERNETU', 'brak_internetu'),
+                                    ('BRAK_INTERNETU', 'brak_internetu'), ('BRAK_SRODKOW', 'brak_srodkow'),
                                     ('CO_WIESZ', 'co_o_mnie_wiesz'), ('DALEJ', 'dalej'),
                                     ('USUN', 'usun'), ('WYSTARCZY', 'wystarczy'),
                                     ('PRZYPUSZCZENIE', 'przypuszczenie'),
@@ -364,7 +364,11 @@ class KompanBoard(gra.NarratedBoard):
             self.setSegments([self._line('LIMIT', u'Na dziś muszę już kończyć. Wróćmy do tego jutro.')])
         else:  # BLAD
             self.setButtons([], self._bottom(canGoBack))
-            if view.get('powod') == 'internet':  # starszy serwer nie podaje powodu
+            if view.get('powod') == 'srodki':  # no credit for the AI: no WRÓĆ (the server gives mozna_wrocic false)
+                self.setSegments([self._line('BRAK_SRODKOW', u'Na dziś nie mogę rozmawiać, bo skończyły się środki '
+                                                             u'na AI. Wiadomości możesz czytać jak zwykle. '
+                                                             u'Dałem znać, żeby to naprawić.')])
+            elif view.get('powod') == 'internet':  # starszy serwer nie podaje powodu
                 self.setSegments([self._line('BRAK_INTERNETU', u'Nie mam połączenia z internetem. '
                                                                u'Za chwilę spróbuj jeszcze raz: Wróć albo zakończ.')])
             else:

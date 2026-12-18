@@ -90,7 +90,8 @@ class ConversationBoard(gra.NarratedBoard):
         gra.NarratedBoard.__init__(self, parent, health.get('interface', {}),
                                    [('WROC', 'wroc'), ('PRZERWIJ', 'przerwij'),
                                     ('WYBRALES', 'wybrales'), ('MYSLE', 'mysle'),
-                                    ('BLAD', 'blad'), ('TWORZE', 'tworze')])
+                                    ('BLAD', 'blad'), ('TWORZE', 'tworze'),
+                                    ('BRAK_SRODKOW', 'brak_srodkow')])
         self.poller = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self._poll, self.poller)
 
@@ -141,7 +142,11 @@ class ConversationBoard(gra.NarratedBoard):
             self.startReading()
         elif status == BLAD:
             self.setButtons([], self._bottom(view['mozna_wrocic']))
-            self.setSegments([self._line('BLAD', u'Coś poszło nie tak. Wróć albo przerwij.')])
+            if view.get('powod') == 'srodki':  # no credit for the AI: no WRÓĆ (the server gives mozna_wrocic false)
+                self.setSegments([self._line('BRAK_SRODKOW', u'Na dziś nie da się tworzyć gier, bo skończyły się '
+                                                             u'środki na AI. Wróćmy do tego jutro.')])
+            else:
+                self.setSegments([self._line('BLAD', u'Coś poszło nie tak. Wróć albo przerwij.')])
             self.startReading()
         elif status in (ZATWIERDZONA, LIMIT):
             # Gra tworzy sie w tle albo limit gier wyczerpany - komunikat, potem powrot do planszy gier

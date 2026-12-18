@@ -39,5 +39,9 @@
   "wymaga": "kompan"},
  {"id": "2026-12-17-dziura-nie-staje",
   "data": "2026-12-17",
-  "tekst": "Ćwiczenie pisania Dziura już się nie zatrzymuje przy niektórych słowach. Gdy brakuje nagrania słowa, przeczyta je głos AP."}
+  "tekst": "Ćwiczenie pisania Dziura już się nie zatrzymuje przy niektórych słowach. Gdy brakuje nagrania słowa, przeczyta je głos AP."},
+ {"id": "2026-12-18-kompan-brak-srodkow",
+  "data": "2026-12-18",
+  "tekst": "Gdy skończą się środki na AI, Kompan powie to wprost i nie będzie prosić o ponowną próbę. Wiadomości można wtedy czytać jak zwykle.",
+  "wymaga": "kompan"}
 ]

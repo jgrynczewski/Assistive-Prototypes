@@ -397,7 +397,7 @@ class cwiczenia(wx.Frame):
 						self.stoper.Start( self.timeGap*0.15 )
 
 				except AttributeError:
-					pass
+					word_audio.log.debug( 'EGaps: no button pressed yet' )
 		else:
 			self.numberOfPresses += 1
 			self.numberOfIteration = 0
@@ -512,7 +512,7 @@ class cwiczenia(wx.Frame):
 				self.pressFlag = False
 
 			except AttributeError:
-				pass
+				word_audio.log.debug( 'EGaps: no button pressed yet' )
 
 			if self.poczatek:
 				self.stoper.Stop( )

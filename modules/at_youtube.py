@@ -3,7 +3,7 @@
 
 import wxversion
 
-import wx, os, sys, time, subprocess, json, random, sqlite3, urllib2, threading
+import wx, os, sys, time, subprocess, json, random, sqlite3, urllib2, threading, logging
 import wx.lib.buttons as bt
 
 from pymouse import PyMouse
@@ -340,7 +340,7 @@ class youtube(background.BackgroundPlayer, wx.Frame):
                 self.db.execute('INSERT OR REPLACE INTO seen (id) VALUES (?)', (vid_id,))
                 self.db.commit()
             except Exception:
-                pass
+                logging.getLogger('youtube').warning('seen: zapis do bazy %r', sys.exc_info()[1])
 
         remaining = len(self.playlist) - self.current_index
         if remaining <= 20 and not self._loading_next:

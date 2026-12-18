@@ -12,8 +12,10 @@ Bledy: gra_client.GraError(kind) - 'offline' (kreator nie dziala),
 
 import json
 import logging
+import time
 import urllib2
 
+import ap_log
 import gra_client
 
 BASE_URL = 'http://localhost:8767'
@@ -26,22 +28,27 @@ def _request(method, path, body=None, base=BASE_URL):
     """base - inny serwer o tych samych zasadach (kompan_client)."""
     url = base + path
     data = json.dumps(body) if body is not None else ('{}' if method == 'POST' else None)
-    request = urllib2.Request(url, data, {'Content-Type': 'application/json'})
+    req = ap_log.request_id()  # the service writes it as req= too (X-Request-ID)
+    request = urllib2.Request(url, data, {'Content-Type': 'application/json', 'X-Request-ID': req})
     request.get_method = lambda: method
+    start = time.time()
     try:
         response = urllib2.urlopen(request, timeout=TIMEOUT)
-        return json.loads(response.read())
+        result = json.loads(response.read())
+        seconds = ap_log.took(start)
+        _log.log(ap_log.request_level(method, seconds), '%s %s -> %s s req=%s', method, url, seconds, req)
+        return result
     except urllib2.HTTPError as e:
         try:
             error = json.loads(e.read()).get('error', '')
         except Exception:
             error = ''
-        _log.error('%s %s -> HTTP %s %s', method, url, e.code, error)
+        _log.error('%s %s -> HTTP %s %s req=%s s=%s', method, url, e.code, error, req, ap_log.took(start))
         if e.code == 409:
             raise gra_client.GraError('state', error)
         raise gra_client.GraError('server', 'HTTP %s' % e.code)
     except Exception as e:  # URLError, timeout, socket
-        _log.error('%s %s -> %r', method, url, e)
+        _log.error('%s %s -> %r req=%s s=%s', method, url, e, req, ap_log.took(start))
         raise gra_client.GraError('offline', str(e))
 
 

@@ -50,7 +50,7 @@ Opcjonalnie: konfiguracja w `/etc/ablelab/aktualizacja.conf` (patrz `aktualizacj
 
 ### Co robi
 1. Okno czasowe z `~/.ablelab/analityk_stan.json` (od ostatniego uruchomienia; pierwszy raz ~18 h, z ograniczeniem do 48 h).
-2. Zbiera: błędy/ostrzeżenia z logów AP (`wicero.log`, `gra.log`, `iot.log`), błędy z `docker logs --since` (Kompan, kreator, rysownik, serwer gier), sumę kosztów z `koszty.jsonl`.
+2. Zbiera: błędy/ostrzeżenia z logów AP (`wicero.log`, `gra.log`, `iot.log`, `ap.log`), błędy z `docker logs --since` (Kompan, kreator, rysownik, serwer gier), sumę kosztów z `koszty.jsonl`.
 3. Anonimizuje i grupuje w „podpisy" (bez czasów/liczb/id), licząc wystąpienia i „powtarza się od N dni".
 4. **Brak błędów w oknie = cisza:** bez zapytania do AI i bez zgłoszenia (okno się przesuwa, kolejka i tak jest wysyłana).
 5. Wniosek (tylko gdy są błędy): z osobnym kluczem API doprecyzowuje go AI (tani model, limit po stronie właściciela); bez klucza/offline — wniosek heurystyczny.

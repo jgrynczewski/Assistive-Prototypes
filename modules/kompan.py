@@ -366,7 +366,8 @@ class KompanBoard(gra.NarratedBoard):
             self.setButtons([], self._bottom(canGoBack))
             if view.get('powod') == 'srodki':  # no credit for the AI: no WRÓĆ (the server gives mozna_wrocic false)
                 self.setSegments([self._line('BRAK_SRODKOW', u'Na dziś nie mogę rozmawiać, bo skończyły się środki '
-                                                             u'na AI. Wiadomości możesz czytać jak zwykle.')])
+                                                             u'na AI. Wiadomości możesz czytać jak zwykle. '
+                                                             u'Dałem znać, żeby to naprawić.')])
             elif view.get('powod') == 'internet':  # starszy serwer nie podaje powodu
                 self.setSegments([self._line('BRAK_INTERNETU', u'Nie mam połączenia z internetem. '
                                                                u'Za chwilę spróbuj jeszcze raz: Wróć albo zakończ.')])

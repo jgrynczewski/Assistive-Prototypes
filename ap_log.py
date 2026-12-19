@@ -71,7 +71,9 @@ class SafeRotatingHandler(logging.handlers.RotatingFileHandler):
     def doRollover(self):
         try:
             logging.handlers.RotatingFileHandler.doRollover(self)
-            if self.stderr_fd is not None and self.stream is not None:
+            if self.stderr_fd is not None:
+                if self.stream is None:  # delay=True leaves no stream after a rollover
+                    self.stream = self._open()
                 os.dup2(self.stream.fileno(), self.stderr_fd)
         except Exception:  # noqa - the log never stops AP
             pass

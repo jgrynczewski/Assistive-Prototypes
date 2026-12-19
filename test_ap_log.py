@@ -76,6 +76,26 @@ class FileTest(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(self.dir)), ['ap.log', 'ap.log.1', 'ap.log.2'])
         self.assertTrue(os.path.getsize(os.path.join(self.dir, 'ap.log')) <= 200)
 
+    def test_rotation_moves_stderr_fd(self):
+        # a stand-in for descriptor 2: raw writes after a rotation land in the new ap.log
+        path = os.path.join(self.dir, 'ap.log')
+        handler = ap_log.rotating_handler(path, max_bytes=200, backups=2)
+        handler.stream = handler._open()
+        fd = os.dup(handler.stream.fileno())
+        handler.stderr_fd = fd
+        logger = logging.getLogger('test_ap_log.stderr_fd')
+        logger.propagate = False
+        logger.addHandler(handler)
+        try:
+            for i in range(50):
+                logger.warning('wpis numer %d', i)
+                os.write(fd, b'surowy\n')
+            os.write(fd, b'po obroceniu\n')
+        finally:
+            os.close(fd)
+            handler.close()
+        self.assertIn('po obroceniu', self.read('ap.log'))
+
     def test_write_error_stops_nothing(self):
         logger = logging.getLogger('test_ap_log.broken')
         logger.propagate = False

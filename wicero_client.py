@@ -19,6 +19,9 @@ Bledy zglaszane jako WiceroError z polem kind:
 import json
 import logging
 import os
+import time
+
+import ap_log
 
 try:  # Python 2.7 (AP)
     import urllib2 as _request
@@ -35,17 +38,9 @@ AP_DIR = os.path.dirname(os.path.abspath(__file__))
 TOKEN_FILE = os.path.join(AP_DIR, '.wicero_token')
 LOG_FILE = os.path.join(AP_DIR, 'wicero.log')
 
-# Wlasny handler zamiast logging.basicConfig - basicConfig dziala tylko raz
-# na proces, a iot_client.py juz go wywoluje (logi trafialyby do iot.log).
-_log = logging.getLogger('wicero')
-if not _log.handlers:
-    _handler = logging.FileHandler(LOG_FILE)
-    _handler.setFormatter(logging.Formatter(
-        # PID - kilka procesow AP pisze do tego samego pliku (T10, BUG 2)
-        '%(asctime)s [%(process)d] %(levelname)s %(message)s', '%Y-%m-%d %H:%M:%S'))
-    _log.addHandler(_handler)
-    _log.setLevel(logging.INFO)
-    _log.propagate = False
+# Wlasny plik (obracany), nie trafia do ap.log.
+# PID - kilka procesow AP pisze do tego samego pliku (T10, BUG 2)
+_log = ap_log.file_logger('wicero', LOG_FILE, '%(asctime)s [%(process)d] %(levelname)s %(message)s')
 
 
 class WiceroError(Exception):
@@ -71,30 +66,34 @@ def _call(method, endpoint, params=None, body=None):
     if params:
         url += '?' + urlencode(params)
     data = json.dumps(body).encode('utf-8') if body is not None else None
-    headers = {'Authorization': 'Bearer ' + _token()}
+    rid = ap_log.request_id()  # the server writes it as req= too (X-Request-ID)
+    headers = {'Authorization': 'Bearer ' + _token(), 'X-Request-ID': rid}
     if data is not None:
         headers['Content-Type'] = 'application/json'
 
-    _log.info('REQUEST %s %s body=%s', method, url, json.dumps(body))
+    _log.info('REQUEST %s %s body=%s req=%s', method, url, json.dumps(body), rid)
     req = _request.Request(url, data, headers)
     req.get_method = lambda: method
+    start = time.time()
     try:
         response = _request.urlopen(req, timeout=TIMEOUT)
         result = json.loads(response.read().decode('utf-8'))
-        _log.info('RESPONSE %s %s -> %s', method, endpoint, json.dumps(result))
+        _log.info('RESPONSE %s %s -> %s req=%s s=%s', method, endpoint, json.dumps(result), rid,
+                  ap_log.took(start))
         return result
     except _request.HTTPError as e:
         try:
             error = json.loads(e.read().decode('utf-8')).get('error', '')
         except Exception:
             error = ''
-        _log.error('ERROR %s %s -> HTTP %d %s', method, endpoint, e.code, json.dumps(error))
+        _log.error('ERROR %s %s -> HTTP %d %s req=%s s=%s', method, endpoint, e.code, json.dumps(error), rid,
+                   ap_log.took(start))
         if e.code == 401:
             raise WiceroError('token', 'Nieprawidlowy token')
         raise WiceroError('server', 'HTTP %d' % e.code)
     except Exception as e:
         # URLError, timeout, SSL - z punktu widzenia uzytkownika: brak polaczenia
-        _log.error('ERROR %s %s -> %r', method, endpoint, e)
+        _log.error('ERROR %s %s -> %r req=%s s=%s', method, endpoint, e, rid, ap_log.took(start))
         raise WiceroError('offline', 'Brak polaczenia')
 
 

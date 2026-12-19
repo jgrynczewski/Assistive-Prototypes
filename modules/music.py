@@ -19,7 +19,7 @@
 # import wxversion
 # wxversion.select( '2.8' )
 
-import glob, os, sys, time #modules of the Python standard library 
+import glob, os, sys, time, logging #modules of the Python standard library 
 import subprocess
 import wx, alsaaudio, psutil
 import wx.lib.buttons as bt
@@ -135,7 +135,7 @@ class music( wx.Frame ):
                         try:
 			        directories = sorted( directories, key = lambda x: int( x.split( "_" )[ 0 ] ) )
                         except ValueError:
-                                pass
+                                logging.getLogger( 'music' ).debug( 'music: folders without numbers, not sorted' )
 
 			self.existingLogos, self.existingMedia = [ ], [ ]
 

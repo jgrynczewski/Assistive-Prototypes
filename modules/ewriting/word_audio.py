@@ -18,11 +18,11 @@ import sys
 import threading
 import time
 
-# Own handler on stderr (AP is started with "2>&1 | tee /tmp/ap.log");
-# propagate = False: the root logger goes to iot.log (iot_client.py).
+# In AP the root logger writes ap.log (ap_log.py) - the entries go there.
+# Without it (tests, the exercise started alone): own handler on stderr.
 log = logging.getLogger('ewriting')
-log.propagate = False
-if not log.handlers:
+if not log.handlers and not logging.getLogger().handlers:
+    log.propagate = False
     _handler = logging.StreamHandler(sys.stderr)
     _handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s ewriting: %(message)s',
                                             '%Y-%m-%d %H:%M:%S'))

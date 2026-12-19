@@ -63,6 +63,7 @@ coverage.xml
 
 # Django stuff:
 *.log
+*.log.[0-9]*
 local_settings.py
 
 # Flask stuff:

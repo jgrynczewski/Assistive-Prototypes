@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 # Lokalny analityk na komputerze uzytkownika (petla pracy, P3.3).
 #
-# Czyta logi z ostatniego okna czasowego (AP: wicero/gra/iot.log, kontenery
+# Czyta logi z ostatniego okna czasowego (AP: wicero/gra/iot/ap.log, kontenery
 # ap-gra przez `docker logs`, koszty z dane-kompan/koszty.jsonl), wyciaga TYLKO
 # sygnaly techniczne (bledy, ostrzezenia, koszty), ANONIMIZUJE (nic z tresci
 # rozmow/maili nie opuszcza komputera), grupuje w podpisy, i sklada jeden
@@ -46,7 +46,7 @@ DEFAULTS = {
     "AP_DIR": os.path.join(HOME, "Assistive-Prototypes"),
     "DANE_DIR": os.path.join(HOME, "ap-gra", "dane-kompan"),
     "STAN_DIR": os.path.join(HOME, ".ablelab"),
-    "AP_LOGS": "wicero.log,gra.log,iot.log",
+    "AP_LOGS": "wicero.log,gra.log,iot.log,ap.log",
     "KONTENERY": "ap-gra-kompan,ap-gra-kreator,ap-gra-rysownik,unipress-game-server-1",
     "OKNO_H": "18",          # domyslne okno przy pierwszym uruchomieniu / dlugiej przerwie
     "MIN_OKNO_H": "0.5",     # dolne ograniczenie

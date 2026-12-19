@@ -19,7 +19,7 @@
 import wxversion
 # wxversion.select( '2.8' )
 
-import glob, os, time, sys, codecs
+import glob, os, time, sys, codecs, logging
 import wx
 import wx.lib.buttons as bt
 
@@ -753,7 +753,7 @@ class speller( wx.Frame ):
 							sound.play( )
 
 						except IndexError:
-							pass
+							logging.getLogger( 'ewriting' ).debug( 'spellerCW: no sound for the key' )
 
 
 					if self.switchSound.lower( ) != 'off' and self.voice == 'False':

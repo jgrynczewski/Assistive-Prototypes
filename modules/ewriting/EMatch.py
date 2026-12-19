@@ -146,7 +146,7 @@ class cwiczenia(wx.Frame):
 					self.pressFlag = False
 
 				except AttributeError:
-					pass
+					word_audio.log.debug( 'EMatch: no button pressed yet' )
 				
 			if self.poczatek:
 				time.sleep( 1 )

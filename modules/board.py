@@ -249,6 +249,9 @@ class Board(wx.Frame):
 
     #-------------------------------------------------------------------------
     def _select(self, label):
+        # The module and the number of the tile - the labels may be data (names)
+        number = self.labels.index(label) + 1 if label in self.labels else '?'
+        _log.info('kafel modul=%s numer=%s', type(self).__name__, number)
         if label == 'POWROT':
             if self.pressSound.lower() == 'voice':
                 self.powrotSound.play()

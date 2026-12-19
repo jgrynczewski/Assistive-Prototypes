@@ -9,7 +9,7 @@
 # STAN_DIR=$HOME/.ablelab
 
 # Logi AP (po przecinku) i kontenery do `docker logs`
-# AP_LOGS=wicero.log,gra.log,iot.log
+# AP_LOGS=wicero.log,gra.log,iot.log,ap.log
 # KONTENERY=ap-gra-kompan,ap-gra-kreator,ap-gra-rysownik,unipress-game-server-1
 
 # Okno czasowe (godziny): domyslne przy pierwszym uruchomieniu / dlugiej przerwie,

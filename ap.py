@@ -16,6 +16,10 @@
 # You should have received a copy of the GNU General Public License
 # along with AP. If not, see <http://www.gnu.org/licenses/>.
 
+# First of all: ap.log, uncaught exceptions, stderr (ablelab-plany #137)
+import ap_log
+_programs = ap_log.setup( )
+
 import wxversion
 
 import wx, glob, os, sys, time, psutil, alsaaudio, urllib2, zmq
@@ -492,6 +496,7 @@ class main_menu( wx.Frame ):
                                     self.Update( )
                                     
                                     label = self.labels[ self.position ]                            
+                                    ap_log.tile( 'menu', self.position + 1, label )
                                     
                                     if label == 'PISAK':
                                             if self.pressSound.lower() == 'voice':
@@ -954,6 +959,13 @@ class main_menu( wx.Frame ):
 if __name__ == '__main__':
 
         app = wx.App(False)
+
+        # The window loop watched (a hang - ERROR with the stack) and the screens opened / closed;
+        # started from the loop itself, so a slow start of AP is not taken for a hang
+        _screens = ap_log.Screens( )
+        _watchdog = ap_log.Watchdog( wx.CallAfter, _programs,
+                                     lambda: _screens.update( ap_log.wx_windows( wx ) ) )
+        wx.CallAfter( _watchdog.start )
 
         def start():
                 # Wlasciwe AP: menu glowne, skanowanie i zwiastun (Notifier)

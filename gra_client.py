@@ -20,7 +20,10 @@ Bledy: GraError(kind)
 import os
 import json
 import logging
+import time
 import urllib2
+
+import ap_log
 
 BASE_URL = 'http://localhost:8766'
 TIMEOUT = 10
@@ -32,16 +35,8 @@ SAVE_FILE = os.path.join(DATA_DIR, 'zapis.json')
 AUDIO_DIR = os.path.join(DATA_DIR, 'nagrania')
 GAMES_DIR = os.path.join(DATA_DIR, 'gry')
 
-# propagate = False: iot_client.py calls logging.basicConfig (root logger ->
-# iot.log), so without it every 'gra' entry would also land in iot.log.
-_log = logging.getLogger('gra')
-_log.propagate = False
-if not _log.handlers:
-    _handler = logging.FileHandler(LOG_FILE)
-    _handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s',
-                                            '%Y-%m-%d %H:%M:%S'))
-    _log.addHandler(_handler)
-    _log.setLevel(logging.INFO)
+# Its own file (rotated), not passed on to ap.log
+_log = ap_log.file_logger('gra', LOG_FILE, '%(asctime)s %(levelname)s %(message)s')
 
 
 class GraError(Exception):
@@ -54,22 +49,27 @@ class GraError(Exception):
 def _request(method, path, body=None):
     url = BASE_URL + path
     data = json.dumps(body) if body is not None else None
-    request = urllib2.Request(url, data, {'Content-Type': 'application/json'})
+    req = ap_log.request_id()  # the service writes it as req= too (X-Request-ID)
+    request = urllib2.Request(url, data, {'Content-Type': 'application/json', 'X-Request-ID': req})
     request.get_method = lambda: method
+    start = time.time()
     try:
         response = urllib2.urlopen(request, timeout=TIMEOUT)
-        return json.loads(response.read())
+        result = json.loads(response.read())
+        seconds = ap_log.took(start)
+        _log.log(ap_log.request_level(method, seconds), '%s %s -> %s s req=%s', method, url, seconds, req)
+        return result
     except urllib2.HTTPError as e:
         try:
             error = json.loads(e.read()).get('error', '')
         except Exception:
             error = ''
-        _log.error('%s %s -> HTTP %s %s', method, url, e.code, error)
+        _log.error('%s %s -> HTTP %s %s req=%s s=%s', method, url, e.code, error, req, ap_log.took(start))
         if e.code == 400:
             raise GraError('state', error)
         raise GraError('server', 'HTTP %s' % e.code)
     except Exception as e:  # URLError, timeout, socket
-        _log.error('%s %s -> %r', method, url, e)
+        _log.error('%s %s -> %r req=%s s=%s', method, url, e, req, ap_log.took(start))
         raise GraError('offline', str(e))
 
 

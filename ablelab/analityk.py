@@ -19,6 +19,7 @@
 
 from __future__ import print_function
 
+import calendar
 import json
 import os
 import re
@@ -158,6 +159,8 @@ SCREEN_NAMES = set([
     "WelcomeBoard", "ConversationBoard", "NarratedBoard", "AdventuresBoard",
 ])
 ROZMOWA_ID_RE = re.compile(r"\b\d{8}-\d{6}-[0-9a-f]{3,}\b")
+# The id of one request (X-Request-ID, watki/logi.md): different in every line
+REQ_RE = re.compile(r"\s*\breq=\S+")
 NUM_RE = re.compile(r"\d+")
 
 
@@ -235,7 +238,7 @@ def _url_bez_parametrow(url):
 
 def podpis(tekst, imiona):
     """Normalizuje tresc bledu do klucza grupowania (bez czasow/liczb/id)."""
-    t = anonimizuj(tekst, imiona)
+    t = anonimizuj(REQ_RE.sub("", tekst), imiona)
     t = NUM_RE.sub("#", t)
     t = re.sub(r"\s+", " ", t).strip()
     return t[:200]
@@ -282,8 +285,20 @@ def czytaj_log_ap(sciezka, od_dt):
     return wynik
 
 
+# `docker logs --timestamps`: the time of the line in UTC before it
+DOCKER_TS_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?Z?\s(.*)$")
+
+
+def _local_from_utc(text):
+    utc = datetime.strptime(text, "%Y-%m-%dT%H:%M:%S")
+    return datetime.fromtimestamp(calendar.timegm(utc.timetuple()))
+
+
 def czytaj_docker(kontener, delta_h, uruchom=None):
-    """Zwraca liste linii z bledami z `docker logs --since`. `uruchom` do testow."""
+    """Zwraca liste (dt albo None, poziom, tresc) z bledami z `docker logs --since`.
+    A line of a service in the shared format ("date LEVEL name: ...", ap-gra
+    engine/logs.py) keeps its level, WARNING too; other lines - ERROR when they
+    look like one. `uruchom` do testow."""
     if uruchom is None:
         uruchom = _docker_logs
     minut = max(1, int(delta_h * 60))
@@ -293,14 +308,27 @@ def czytaj_docker(kontener, delta_h, uruchom=None):
         return []
     linie = []
     for linia in tekst.splitlines():
-        if DOCKER_BLAD_RE.search(linia):
-            linie.append(linia.strip())
+        dt = None
+        m = DOCKER_TS_RE.match(linia)
+        if m:
+            try:
+                dt = _local_from_utc(m.group(1))
+            except (ValueError, OverflowError):
+                dt = None
+            linia = m.group(2)
+        linia = linia.strip()
+        m = LOG_RE.match(linia)
+        if m:
+            if m.group(2) in POZIOMY:
+                linie.append((dt, m.group(2), m.group(3)))
+        elif DOCKER_BLAD_RE.search(linia):
+            linie.append((dt, "ERROR", linia))
     return linie
 
 
 def _docker_logs(kontener, since):
     p = subprocess.Popen(
-        ["docker", "logs", "--since", since, kontener],
+        ["docker", "logs", "--timestamps", "--since", since, kontener],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
     )
     out, _ = p.communicate()
@@ -363,16 +391,25 @@ def _parsuj_iso(s):
 # --- skrot + dedup -----------------------------------------------------------
 
 def grupuj(zdarzenia, imiona, prog):
-    """zdarzenia: lista (zrodlo, poziom, tresc) -> lista grup posortowana malejaco."""
+    """zdarzenia: lista (zrodlo, poziom, tresc[, dt]) -> lista grup posortowana malejaco.
+    With the times: "pierwszy" and "ostatni" - the first and the last one."""
     grupy = {}
-    for zrodlo, poziom, tresc in zdarzenia:
+    for zdarzenie in zdarzenia:
+        zrodlo, poziom, tresc = zdarzenie[:3]
+        dt = zdarzenie[3] if len(zdarzenie) > 3 else None
         klucz = (zrodlo, poziom, podpis(tresc, imiona))
         g = grupy.get(klucz)
         if g is None:
             g = {"zrodlo": zrodlo, "poziom": poziom, "podpis": klucz[2],
-                 "liczba": 0, "przyklad": anonimizuj(tresc, imiona)}
+                 "liczba": 0, "przyklad": anonimizuj(REQ_RE.sub("", tresc), imiona),
+                 "pierwszy": None, "ostatni": None}
             grupy[klucz] = g
         g["liczba"] += 1
+        if dt is not None:
+            if g["pierwszy"] is None or dt < g["pierwszy"]:
+                g["pierwszy"] = dt
+            if g["ostatni"] is None or dt > g["ostatni"]:
+                g["ostatni"] = dt
     lista = list(grupy.values())
     lista.sort(key=lambda g: g["liczba"], reverse=True)
     return [g for g in lista if g["liczba"] >= prog]
@@ -539,6 +576,19 @@ def flush_counters(stan_dir, today):
 
 # --- wniosek -----------------------------------------------------------------
 
+def group_times(g):
+    """ " [10:20]" or " [10:20-11:05]" (with the day when they differ): the
+    first and the last time of a group; "" without times."""
+    first, last = g.get("pierwszy"), g.get("ostatni")
+    if first is None:
+        return ""
+    if first.date() != last.date():
+        return " [{0} - {1}]".format(first.strftime("%m-%d %H:%M"), last.strftime("%m-%d %H:%M"))
+    if first.strftime("%H:%M") == last.strftime("%H:%M"):
+        return " [{0}]".format(first.strftime("%H:%M"))
+    return " [{0}-{1}]".format(first.strftime("%H:%M"), last.strftime("%H:%M"))
+
+
 def zbuduj_skrot(grupy, koszty_modelu, koszty_suma, delta_h):
     linie = []
     linie.append("Okno: ostatnie {0:.1f} h.".format(delta_h))
@@ -549,8 +599,8 @@ def zbuduj_skrot(grupy, koszty_modelu, koszty_suma, delta_h):
             powt = ""
             if g.get("dni", 0) > 1:
                 powt = " [powtarza sie {0}. dzien]".format(g["dni"])
-            linie.append("- {0} x{1} ({2}){3}: {4}".format(
-                g["poziom"], g["liczba"], g["zrodlo"], powt, g["przyklad"][:300]))
+            linie.append("- {0} x{1} ({2}){3}{4}: {5}".format(
+                g["poziom"], g["liczba"], g["zrodlo"], powt, group_times(g), g["przyklad"][:300]))
     else:
         linie.append("Brak bledow i ostrzezen w oknie.")
     if koszty_suma > 0:
@@ -759,14 +809,14 @@ def main(argv):
             continue
         sciezka = os.path.join(cfg["AP_DIR"], nazwa)
         for dt, poziom, tresc in czytaj_log_ap(sciezka, od_dt):
-            zdarzenia.append((nazwa, poziom, tresc))
+            zdarzenia.append((nazwa, poziom, tresc, dt))
     # kontenery
     for kont in cfg["KONTENERY"].split(","):
         kont = kont.strip()
         if not kont:
             continue
-        for linia in czytaj_docker(kont, delta_h):
-            zdarzenia.append((kont, "ERROR", linia))
+        for dt, poziom, tresc in czytaj_docker(kont, delta_h):
+            zdarzenia.append((kont, poziom, tresc, dt))
     # koszty
     koszty_modelu, koszty_suma = czytaj_koszty(
         os.path.join(cfg["DANE_DIR"], "koszty.jsonl"), od_dt)

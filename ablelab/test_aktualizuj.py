@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # Tests of aktualizuj.sh: the retried check, the copy of the data, the time
-# limit and the result file for AP. Fake git, docker, curl and nm-online on
+# limit, the result file for AP and the log (levels, step times, build output). Fake git, docker, curl and nm-online on
 # PATH, no network, no docker.
 # Run: python3 ablelab/test_aktualizuj.py  (works under python2.7 too).
 
@@ -8,6 +8,7 @@ from __future__ import print_function
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -43,11 +44,17 @@ exit "$NM_ONLINE_RC"
 
 
 # The first build takes BUILD_SECONDS (the time limit stops it), the next ones nothing
+# Prints its steps like docker does; BUILD_RC - the exit code of every build
 FAKE_DOCKER = """#!/bin/sh
 echo "$*" >>"$FAKE_DIR/docker_calls"
-if [ "$2" = build ] && [ ! -f "$FAKE_DIR/built" ]; then
-    touch "$FAKE_DIR/built"
-    sleep "$BUILD_SECONDS"
+if [ "$2" = build ]; then
+    echo "Step 1/2 : FROM python"
+    echo "Step 2/2 : RUN pip install"
+    if [ ! -f "$FAKE_DIR/built" ]; then
+        touch "$FAKE_DIR/built"
+        sleep "$BUILD_SECONDS"
+    fi
+    [ "$BUILD_RC" = 0 ] || { echo "ERROR: failed to solve"; exit "$BUILD_RC"; }
 fi
 exit 0
 """
@@ -87,13 +94,13 @@ class UpdateResultTest(unittest.TestCase):
         self.result = os.path.join(self.dir, "home", ".ablelab", "update_result.json")
         conf = os.path.join(self.dir, "aktualizacja.conf")
         with open(conf, "w") as f:
-            f.write("AP_DIR=%s\nAPGRA_DIR=%s\nTOKEN_FILE=%s\nFETCH_WAIT=0\n" % (
+            f.write("AP_DIR=%s\nAPGRA_DIR=%s\nTOKEN_FILE=%s\nFETCH_WAIT=0\nLOG_MAX_KB=1\n" % (
                 os.path.join(self.dir, "ap"), os.path.join(self.dir, "ap-gra"),
                 os.path.join(self.dir, "brak-tokenu")))
         self.env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"],
                         HOME=os.path.join(self.dir, "home"), ABLELAB_CONF=conf,
                         FAKE_DIR=self.dir, FAIL_FETCHES="0", NM_ONLINE_RC="0", NEW_VERSION="",
-                        BUILD_SECONDS="0", TAR_RC="0", REAL_TAR=which("tar"))
+                        BUILD_SECONDS="0", BUILD_RC="0", TAR_RC="0", REAL_TAR=which("tar"))
         self.env.pop("ABLELAB_REEXEC", None)
 
     def tearDown(self):
@@ -188,6 +195,48 @@ class UpdateResultTest(unittest.TestCase):
         self.assertEqual(len([c for c in calls if c.startswith("reset --hard 1111")]), 2)
         # built again from the old version before AP starts
         self.assertEqual(self.read("docker_calls").splitlines()[-1], "compose up -d")
+        log = self.read("home", ".ablelab", "aktualizacja.log")
+        self.assertIn("Czasy krokow: czekanie na siec", log)
+        self.assertIn("przebudowa ap-gra", log)
+        self.assertIn("  | Step 1/2 : FROM python", log)  # what the build did before the limit
+
+    # --- the log ------------------------------------------------------------
+
+    def test_every_line_has_the_time_and_the_level(self):
+        self.kompan_data()
+        self.run_script(NEW_VERSION="1")
+        lines = self.read("home", ".ablelab", "aktualizacja.log").splitlines()
+        pattern = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d (INFO|WARNING|ERROR) aktualizacja: ")
+        self.assertEqual([l for l in lines if not pattern.match(l)], [])
+        log = "\n".join(lines)
+        self.assertIn("wolne_MB=", log)
+        self.assertTrue(re.search(r"Czasy krokow: czekanie na siec \d+s, sprawdzanie nowosci \d+s, "
+                                  r"kopia danych \d+s, pobranie nowej wersji \d+s, "
+                                  r"przebudowa ap-gra \d+s, testy dymne \d+s; razem \d+s", log), log)
+
+    def test_the_build_output_goes_to_its_own_file_and_older_builds_stay(self):
+        self.run_script(NEW_VERSION="1")
+        self.run_script(NEW_VERSION="1")
+        self.assertIn("Step 2/2 : RUN pip install", self.read("home", ".ablelab", "build.log"))
+        self.assertIn("Step 2/2 : RUN pip install", self.read("home", ".ablelab", "build.log.1"))
+        self.assertNotIn("Step", self.read("home", ".ablelab", "aktualizacja.log"))  # only after a failure
+
+    def test_a_failed_build_puts_its_last_lines_in_the_log(self):
+        self.assertEqual(self.run_script(NEW_VERSION="1", BUILD_RC="1")["result"], "rolled_back")
+        log = self.read("home", ".ablelab", "aktualizacja.log")
+        self.assertIn("INFO aktualizacja:   | ERROR: failed to solve", log)
+        self.assertIn("Odbudowa poprzedniej wersji ap-gra nie przeszla", log)
+        # the failed build is kept next to the rebuild of the old version
+        self.assertIn("aktualizacja, ap-gra", self.read("home", ".ablelab", "build.log.1"))
+        self.assertIn("cofniecie, ap-gra", self.read("home", ".ablelab", "build.log"))
+
+    def test_the_log_rotates(self):
+        os.makedirs(os.path.join(self.dir, "home", ".ablelab"))
+        with open(os.path.join(self.dir, "home", ".ablelab", "aktualizacja.log"), "w") as f:
+            f.write("x" * 2048)  # LOG_MAX_KB=1
+        self.run_script()
+        self.assertEqual(self.read("home", ".ablelab", "aktualizacja.log.1"), "x" * 2048)
+        self.assertIn("Nic do aktualizacji.", self.read("home", ".ablelab", "aktualizacja.log"))
 
 
 if __name__ == "__main__":

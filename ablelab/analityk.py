@@ -576,17 +576,17 @@ def flush_counters(stan_dir, today):
 
 # --- wniosek -----------------------------------------------------------------
 
-def kiedy(g):
+def group_times(g):
     """ " [10:20]" or " [10:20-11:05]" (with the day when they differ): the
     first and the last time of a group; "" without times."""
-    pierwszy, ostatni = g.get("pierwszy"), g.get("ostatni")
-    if pierwszy is None:
+    first, last = g.get("pierwszy"), g.get("ostatni")
+    if first is None:
         return ""
-    if pierwszy.date() != ostatni.date():
-        return " [{0} - {1}]".format(pierwszy.strftime("%m-%d %H:%M"), ostatni.strftime("%m-%d %H:%M"))
-    if pierwszy.strftime("%H:%M") == ostatni.strftime("%H:%M"):
-        return " [{0}]".format(pierwszy.strftime("%H:%M"))
-    return " [{0}-{1}]".format(pierwszy.strftime("%H:%M"), ostatni.strftime("%H:%M"))
+    if first.date() != last.date():
+        return " [{0} - {1}]".format(first.strftime("%m-%d %H:%M"), last.strftime("%m-%d %H:%M"))
+    if first.strftime("%H:%M") == last.strftime("%H:%M"):
+        return " [{0}]".format(first.strftime("%H:%M"))
+    return " [{0}-{1}]".format(first.strftime("%H:%M"), last.strftime("%H:%M"))
 
 
 def zbuduj_skrot(grupy, koszty_modelu, koszty_suma, delta_h):
@@ -600,7 +600,7 @@ def zbuduj_skrot(grupy, koszty_modelu, koszty_suma, delta_h):
             if g.get("dni", 0) > 1:
                 powt = " [powtarza sie {0}. dzien]".format(g["dni"])
             linie.append("- {0} x{1} ({2}){3}{4}: {5}".format(
-                g["poziom"], g["liczba"], g["zrodlo"], powt, kiedy(g), g["przyklad"][:300]))
+                g["poziom"], g["liczba"], g["zrodlo"], powt, group_times(g), g["przyklad"][:300]))
     else:
         linie.append("Brak bledow i ostrzezen w oknie.")
     if koszty_suma > 0:

@@ -286,6 +286,8 @@ def main(argv=None):
         since, until = window(args.od, args.do)
     except ValueError as error:
         parser.error(str(error))
+    if since > datetime.now():
+        sys.stderr.write("Uwaga: poczatek okna jest w przyszlosci (podaj dzien, np. \"2026-12-17 10:00\").\n")
     entries = collect(since, until, docker=not args.bez_dockera, journal=not args.bez_journala)
     if args.req:
         entries = only_request(entries, args.req)

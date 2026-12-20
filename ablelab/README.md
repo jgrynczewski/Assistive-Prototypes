@@ -1,6 +1,31 @@
 # ablelab — narzędzia pętli pracy na komputerze użytkownika
 
-Narzędzia „ostatniej mili" pętli (etap 3): `aktualizuj.sh` (auto-aktualizacja na starcie, P3.1), `analityk.py` (lokalny analityk logów, P3.3) i `send_counters.py` (wysyłka liczników agentów AI, ablelab-plany #87).
+Narzędzia „ostatniej mili" pętli (etap 3): `aktualizuj.sh` (auto-aktualizacja na starcie, P3.1), `analityk.py` (lokalny analityk logów, P3.3), `send_counters.py` (wysyłka liczników agentów AI, ablelab-plany #87), `uruchom_ap.sh` (start AP z zapisem w logu) i `zbierz_logi.py` (jedna oś czasu logów komputera, ablelab-plany #139).
+
+## Co się stało → gdzie patrzeć
+
+Najpierw: `python3 ablelab/zbierz_logi.py --od "2026-12-17 10:00" --do "10:30"` — wszystko z tego czasu w jednej osi (tylko odczyt).
+
+| Co się stało | Gdzie patrzeć |
+|---|---|
+| AP zamarzło albo się zamknęło | `ap.log` (wyjątek, „pętla okien nie odpowiada”), `~/.ablelab/start.log` (kod zakończenia AP), `~/.ablelab/ap_wyjscie.log` (co AP wypisało) |
+| AP uruchomione kilka razy | `~/.ablelab/start.log`: `start AP nr=2` i dalej to kolejne starty od włączenia komputera |
+| Aktualizacja się nie udała albo trwała długo | `~/.ablelab/aktualizacja.log` (krok, czasy kroków, wolne miejsce), `~/.ablelab/build.log` (wyjście `docker compose`, starsze budowy w `build.log.1`…) |
+| Kompan, gry, kreator nie odpowiadają | `docker logs ap-gra-kompan` (i inne kontenery); jedno kliknięcie po obu stronach: `zbierz_logi.py --od … --req <id>` (id z `req=` w `ap.log`) |
+| Wiadomości, filmy (Wicero), IoT | `wicero.log`, `iot.log` w katalogu AP; hub IoT i serwer gier Unipress — ich kontenery w `zbierz_logi.py` |
+| Komputer się wyłączył, uśpił, zabrakło pamięci, dysku, sieci | `journalctl` (w `zbierz_logi.py` same ważne wpisy) |
+
+## Jednorazowo na komputerze (właściciel z Claude w rozmowie)
+
+Tych kroków nie robi żaden program.
+
+1. **Trwały `journald` z limitem:** w `/etc/systemd/journald.conf` ustawić `Storage=persistent` i `SystemMaxUse=200M`, potem `sudo systemctl restart systemd-journald`. Bez tego wpisy systemu znikają po wyłączeniu komputera.
+2. **Dostęp do dziennika:** użytkownik w grupie `systemd-journal` (`sudo usermod -aG systemd-journal <użytkownik>`, działa po ponownym zalogowaniu), żeby `zbierz_logi.py` widział wpisy systemu.
+3. **Skrypt startowy:** w `~/start_pisak.sh` zamiast `python ap.py` (razem z `cd` do katalogu AP):
+   ```sh
+   sh "$HOME/Assistive-Prototypes/ablelab/uruchom_ap.sh"
+   ```
+   Inny Python niż `python`: `PYTHON=python2 sh …/uruchom_ap.sh`.
 
 ## aktualizuj.sh — auto-aktualizacja na starcie (P3.1)
 
@@ -42,6 +67,23 @@ Opcjonalnie: konfiguracja w `/etc/ablelab/aktualizacja.conf` (patrz `aktualizacj
   Robi `git fetch` i wypisuje, co *zostałoby* zaktualizowane.
 - **Cofnięcie (P3.2):** na gałęzi próbnej celowo zepsuta wersja (np. błąd składni w AP albo padający Kompan) — sprawdzić, że skrypt wykrywa i wraca do starej wersji, a właściciel dostaje zgłoszenie.
 
+**Log:** `~/.ablelab/aktualizacja.log`, linie `data POZIOM aktualizacja: …` (jak reszta logów). Na starcie wersje i wolne miejsce, potem każdy krok, co przyszło w aktualizacji (liczba commitów i ich tytuły), na końcu czasy kroków. Wyjście `docker compose build`/`up` idzie do `~/.ablelab/build.log` (5 ostatnich budów); po błędzie i po limicie czasu jego ostatnie linie trafiają do logu. Zgłoszenie o błędzie podaje czasy kroków. Log obraca się przy 2 MB (5 plików).
+
+## uruchom_ap.sh — start AP z zapisem w logu
+
+Uruchamia AP (`python ap.py` w katalogu AP) i zapisuje w `~/.ablelab/start.log` start (numer startu od włączenia komputera, wersja, wolne miejsce) i koniec (kod zakończenia, sygnał, ile AP działało). To, co AP wypisze, idzie do `~/.ablelab/ap_wyjscie.log`. Oba pliki się obracają. Wdrożenie: wyżej, „Jednorazowo na komputerze”.
+
+## zbierz_logi.py — jedna oś czasu (tylko odczyt)
+
+```sh
+python3 ablelab/zbierz_logi.py --od "2026-12-17 10:00" --do "10:30"
+python3 ablelab/zbierz_logi.py --od "10:00" --req a1b2c3d4
+```
+
+Skleja po czasie: `ap.log`, `gra.log`, `wicero.log`, `iot.log` (także obrócone), `aktualizacja.log`, `start.log`, `docker logs` wszystkich kontenerów i ważne wpisy `journalctl` (start, wyłączenie, uśpienie, sieć, brak pamięci, dysk, błędy). Czas z dockera (UTC) przelicza na lokalny; ślad wyjątku zostaje pod swoją linią. `--req` pokazuje jedno zapytanie po stronie AP i usługi. Bez `--od` ostatnia godzina; `--bez-dockera`, `--bez-journala`. Niczego nie zmienia ani nie wysyła.
+
+**Testy:** `python3 ablelab/test_zbierz_logi.py`.
+
 ## analityk.py — lokalny analityk logów (P3.3)
 
 `analityk.py` (python3, składnia zgodna z python2) czyta logi z ostatniego okna czasowego, wyciąga **tylko sygnały techniczne** (błędy, ostrzeżenia, koszty), **anonimizuje** je i składa jeden wniosek, który trafia jako zgłoszenie `z:radek` do `ablelab-plany`. Nocny analityk pętli czyta je jak każde inne zgłoszenie.
@@ -50,8 +92,8 @@ Opcjonalnie: konfiguracja w `/etc/ablelab/aktualizacja.conf` (patrz `aktualizacj
 
 ### Co robi
 1. Okno czasowe z `~/.ablelab/analityk_stan.json` (od ostatniego uruchomienia; pierwszy raz ~18 h, z ograniczeniem do 48 h).
-2. Zbiera: błędy/ostrzeżenia z logów AP (`wicero.log`, `gra.log`, `iot.log`, `ap.log`), błędy z `docker logs --since` (Kompan, kreator, rysownik, serwer gier), sumę kosztów z `koszty.jsonl`.
-3. Anonimizuje i grupuje w „podpisy" (bez czasów/liczb/id), licząc wystąpienia i „powtarza się od N dni".
+2. Zbiera: błędy/ostrzeżenia z logów AP (`wicero.log`, `gra.log`, `iot.log`, `ap.log`), z `docker logs --since` (Kompan, kreator, rysownik, serwer gier: linie usług `data POZIOM …` z ostrzeżeniami i błędami, inne linie wyglądające na błąd), sumę kosztów z `koszty.jsonl`.
+3. Anonimizuje i grupuje w „podpisy" (bez czasów/liczb/id i `req=`), licząc wystąpienia, „powtarza się od N dni" i godzinę pierwszego i ostatniego wystąpienia w oknie.
 4. **Brak błędów w oknie = cisza:** bez zapytania do AI i bez zgłoszenia (okno się przesuwa, kolejka i tak jest wysyłana).
 5. Wniosek (tylko gdy są błędy): z osobnym kluczem API doprecyzowuje go AI (tani model, limit po stronie właściciela); bez klucza/offline — wniosek heurystyczny.
 6. Wysyłka `z:radek` przez REST (bez `gh`, token `/etc/ablelab/token`). Bez sieci/tokenu payload ląduje w `~/.ablelab/kolejka/` i idzie przy następnym uruchomieniu.

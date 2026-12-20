@@ -9,6 +9,9 @@
 #   2. kopia danych Kompana,   5. testy dymne (AP: kompilacja; ap-gra: health),
 #   3. git merge --ff-only,    6. przy bledzie: cofniecie do poprzedniej wersji.
 # Wynik idzie do logu. Only a failure is also filed as an issue in ablelab-plany (when a token exists).
+# The log: one line "date LEVEL aktualizacja: ..." (ablelab-plany watki/logi.md),
+# the time of every step, the output of docker compose in BUILD_LOG (the last
+# BUILD_KEEP builds), its last lines in the log after a failure; rotated.
 #
 # Zasady: nic nie blokuje startu (zawsze konczy sie exit 0), zmiany uzytkownika
 # sa poza gitem (parameters.local, P3.0), a przy jakimkolwiek bledzie wraca
@@ -55,17 +58,58 @@ CONF="${ABLELAB_CONF:-/etc/ablelab/aktualizacja.conf}"
 # NET_REPORT failed checks in a row - an issue
 : "${RESULT_FILE:=$HOME/.ablelab/update_result.json}"
 : "${NET_REPORT:=3}"
+# Output of docker compose build/up, one file per build (build.log is the newest)
+: "${BUILD_LOG:=$HOME/.ablelab/build.log}"
+: "${BUILD_KEEP:=5}"
+: "${TAIL_LINES:=20}"
+# The log rotates at LOG_MAX_KB, LOG_KEEP old files
+: "${LOG_MAX_KB:=2048}"
+: "${LOG_KEEP:=5}"
 
 DRYRUN=0
 [ "${1:-}" = "--dry-run" ] && DRYRUN=1
 
-mkdir -p "$(dirname "$LOG")" 2>/dev/null
-log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >>"$LOG" 2>/dev/null; echo "$*"; }
+mkdir -p "$(dirname "$LOG")" "$(dirname "$BUILD_LOG")" 2>/dev/null
+
+# rotate FILE MAX_KB KEEP: FILE -> FILE.1 -> ... -> FILE.KEEP when it has
+# MAX_KB or more (0: always, e.g. before every build)
+rotate() {
+    [ -f "$1" ] || return 0
+    if [ "$2" -gt 0 ]; then
+        size=$(wc -c <"$1" 2>/dev/null) || return 0
+        [ "$((size / 1024))" -ge "$2" ] || return 0
+    fi
+    i=$3
+    while [ "$i" -gt 1 ]; do
+        [ -f "$1.$((i-1))" ] && mv -f "$1.$((i-1))" "$1.$i" 2>/dev/null
+        i=$((i-1))
+    done
+    mv -f "$1" "$1.1" 2>/dev/null
+}
+rotate "$LOG" "$LOG_MAX_KB" "$LOG_KEEP"
+
+line() { echo "$(date '+%Y-%m-%d %H:%M:%S') $1 aktualizacja: $2" >>"$LOG" 2>/dev/null; echo "$2"; }
+log()   { line INFO "$*"; }
+warn()  { line WARNING "$*"; }
+error() { line ERROR "$*"; }
 say() { command -v milena_say >/dev/null 2>&1 && milena_say "$1" >/dev/null 2>&1 & }
 
 # stan do raportu i cofania
 AP_OLD=""; APGRA_OLD=""; APGRA_UPDATED=0; BACKUP=""
-STEP="sprawdzanie nowosci"
+STARTED=$(date +%s)
+STEP="czekanie na siec"; STEP_STARTED=$STARTED; STEPS=""
+
+# A new step: the time of the one before goes to STEPS
+begin_step() {
+    STEPS="${STEPS:+$STEPS, }$STEP $(( $(date +%s) - STEP_STARTED ))s"
+    STEP="$1"; STEP_STARTED=$(date +%s)
+    log "Krok: $STEP"
+}
+# The times of the steps so far, the current one too (for the log and the issue)
+step_times() {
+    now=$(date +%s)
+    echo "${STEPS:+$STEPS, }$STEP $((now - STEP_STARTED))s; razem $((now - STARTED))s"
+}
 
 # --- pomocnicze -------------------------------------------------------------
 
@@ -95,7 +139,7 @@ check_repos() {
     apgra_stan=$(stan_repo "$APGRA_DIR")
     attempt=1
     while [ "$attempt" -lt "$FETCH_TRIES" ] && { [ "$ap_stan" = error ] || [ "$apgra_stan" = error ]; }; do
-        log "Blad sprawdzania (AP=$ap_stan ap-gra=$apgra_stan), proba $attempt z $FETCH_TRIES - ponawiam za ${FETCH_WAIT}s."
+        warn "Blad sprawdzania (AP=$ap_stan ap-gra=$apgra_stan), proba $attempt z $FETCH_TRIES - ponawiam za ${FETCH_WAIT}s."
         sleep "$FETCH_WAIT"
         attempt=$((attempt+1))
         [ "$ap_stan" = error ]    && ap_stan=$(stan_repo "$AP_DIR")
@@ -134,20 +178,49 @@ save_result() {
 
 krotki_sha() { ( cd "$1" && git rev-parse --short HEAD 2>/dev/null ); }
 
+# Free space in MB where the data is (HOME)
+free_mb() { df -Pk "$HOME" 2>/dev/null | awk 'NR==2 {print int($4/1024)}'; }
+
+# What an update brings: the number of commits and their titles (at most 10)
+log_changes() {
+    count=$( cd "$2" && git rev-list --count "$3..HEAD" 2>/dev/null )
+    log "Zmiany $1: ${count:-?} commitow."
+    ( cd "$2" && git log --format='%h %s' -n 10 "$3..HEAD" 2>/dev/null ) | while IFS= read -r change; do
+        log "  $1: $change"
+    done
+}
+
+# docker compose build ap-gra + up -d in APGRA_DIR; the output to BUILD_LOG
+# (the build before goes to BUILD_LOG.1)
+build_up() {
+    rotate "$BUILD_LOG" 0 "$BUILD_KEEP"
+    { echo "=== $(date '+%Y-%m-%d %H:%M:%S') $1, ap-gra $(krotki_sha "$APGRA_DIR")"
+      ( cd "$APGRA_DIR" && docker compose build ap-gra && docker compose up -d ); } >"$BUILD_LOG" 2>&1
+}
+
+# The last lines of the build output to the log (after a failure)
+log_build_tail() {
+    [ -f "$BUILD_LOG" ] || return 0
+    error "Ostatnie linie $BUILD_LOG:"
+    tail -n "$TAIL_LINES" "$BUILD_LOG" 2>/dev/null | while IFS= read -r out; do
+        line INFO "  | $out" >/dev/null
+    done
+}
+
 # Cofniecie do stanu sprzed aktualizacji i odtworzenie starego kontenera.
 cofnij() {
-    log "COFAM do poprzedniej wersji."
+    warn "COFAM do poprzedniej wersji."
     [ -n "$AP_OLD" ]    && ( cd "$AP_DIR"    && git reset --hard "$AP_OLD"    >/dev/null 2>&1 )
     [ -n "$APGRA_OLD" ] && ( cd "$APGRA_DIR" && git reset --hard "$APGRA_OLD" >/dev/null 2>&1 )
     if [ "$APGRA_UPDATED" = 1 ]; then
-        ( cd "$APGRA_DIR" && docker compose build ap-gra >/dev/null 2>&1 && docker compose up -d >/dev/null 2>&1 )
+        build_up "cofniecie" || error "Odbudowa poprzedniej wersji ap-gra nie przeszla ($BUILD_LOG)."
     fi
 }
 
 # Zgloszenie o wyniku: zawsze do logu, a gdy jest token - do ablelab-plany.
 raport() {
     tytul="$1"; tresc="$2"
-    log "WYNIK: $tytul"
+    warn "WYNIK: $tytul"
     [ -f "$TOKEN_FILE" ] || return 0
     token=$(cat "$TOKEN_FILE" 2>/dev/null)
     [ -n "$token" ] || return 0
@@ -170,10 +243,11 @@ PY
 # timeout (start_pisak.sh) ran out: never silent and never half updated
 on_time_limit() {
     trap '' TERM
-    log "PRZERWANE przez limit czasu, krok: $STEP."
+    error "PRZERWANE przez limit czasu, krok: $STEP. Czasy krokow: $(step_times)."
+    [ "$STEP" = "przebudowa ap-gra" ] && log_build_tail
     [ -n "$BACKUP" ] && rm -f "$BACKUP.part"
     [ -n "$AP_OLD$APGRA_OLD" ] && cofnij
-    raport "Aktualizacja nieudana: limit czasu" "Aktualizacja nie zmiescila sie w limicie czasu (krok: $STEP). Dziala poprzednia wersja." "z:radek,czeka-na-ciebie"
+    raport "Aktualizacja nieudana: limit czasu" "Aktualizacja nie zmiescila sie w limicie czasu (krok: $STEP). Dziala poprzednia wersja. Czasy krokow: $(step_times)." "z:radek,czeka-na-ciebie"
     save_result rolled_back
     exit 0
 }
@@ -187,7 +261,7 @@ backup_data() {
     name=$(basename "$DANE_DIR")
     errors=$(tar czf "$BACKUP.part" --anchored --exclude="$name/nagrania" \
         -C "$(dirname "$DANE_DIR")" "$name" 2>&1); rc=$?
-    [ -n "$errors" ] && log "Kopia danych, tar ($rc): $(echo "$errors" | head -n 3 | tr '\n' ' ')"
+    [ -n "$errors" ] && warn "Kopia danych, tar ($rc): $(echo "$errors" | head -n 3 | tr '\n' ' ')"
     if [ "$rc" -le 1 ] && mv -f "$BACKUP.part" "$BACKUP"; then
         return 0
     fi
@@ -197,13 +271,16 @@ backup_data() {
 
 # --- start ------------------------------------------------------------------
 
+log "Start: AP=$(krotki_sha "$AP_DIR") ap-gra=$(krotki_sha "$APGRA_DIR") wolne_MB=$(free_mb)"
+
 # 1. siec
 if ! nm-online -q -t "$NET_TIMEOUT" >/dev/null 2>&1; then
-    log "Brak sieci po ${NET_TIMEOUT}s - start bez aktualizacji."
+    warn "Brak sieci po ${NET_TIMEOUT}s - start bez aktualizacji."
     save_result no_network
     exit 0
 fi
 
+begin_step "sprawdzanie nowosci"
 check_repos
 log "Stan: AP=$ap_stan ap-gra=$apgra_stan"
 
@@ -211,9 +288,9 @@ log "Stan: AP=$ap_stan ap-gra=$apgra_stan"
 for pair in "AP:$ap_stan" "ap-gra:$apgra_stan"; do
     name=${pair%%:*}; st=${pair#*:}
     case "$st" in
-        dirty)    log "UWAGA: $name ma lokalne zmiany - pomijam (zostaje stara wersja)." ;;
-        diverged) log "UWAGA: $name rozjechane z origin/$BRANCH - pomijam." ;;
-        error)    log "UWAGA: $name - blad sprawdzania (np. brak sieci) - pomijam." ;;
+        dirty)    warn "UWAGA: $name ma lokalne zmiany - pomijam (zostaje stara wersja)." ;;
+        diverged) warn "UWAGA: $name rozjechane z origin/$BRANCH - pomijam." ;;
+        error)    warn "UWAGA: $name - blad sprawdzania (np. brak sieci) - pomijam." ;;
     esac
 done
 
@@ -239,55 +316,57 @@ say "Instaluje nowosci. Chwileczke."
 
 # 2. kopia danych Kompana
 if [ -d "$DANE_DIR" ]; then
-    STEP="kopia danych"
+    begin_step "kopia danych"
     mkdir -p "$KOPIE_DIR" 2>/dev/null
     BACKUP="$KOPIE_DIR/dane-kompan-$(date '+%Y-%m-%d-%H%M').tgz"
     if backup_data; then
         log "Kopia danych: $BACKUP"
     else
-        log "BLAD kopii danych - przerywam, nie aktualizuje."
-        raport "Aktualizacja nieudana: kopia danych" "Nie udalo sie zrobic kopii dane-kompan, aktualizacja wstrzymana. Zostala stara wersja." "z:radek,czeka-na-ciebie"
+        error "BLAD kopii danych - przerywam, nie aktualizuje."
+        raport "Aktualizacja nieudana: kopia danych" "Nie udalo sie zrobic kopii dane-kompan, aktualizacja wstrzymana. Zostala stara wersja. Czasy krokow: $(step_times)." "z:radek,czeka-na-ciebie"
         save_result rolled_back
         exit 0
     fi
 fi
 
 # 3. zapamietaj stare wersje i zrob ff-merge
-STEP="pobranie nowej wersji"
+begin_step "pobranie nowej wersji"
 [ "$ap_stan" = update ]    && AP_OLD=$(cd "$AP_DIR" && git rev-parse HEAD)
 [ "$apgra_stan" = update ] && APGRA_OLD=$(cd "$APGRA_DIR" && git rev-parse HEAD)
 
 if [ "$ap_stan" = update ]; then
     if ! ( cd "$AP_DIR" && git merge --ff-only "origin/$BRANCH" >/dev/null 2>&1 ); then
-        log "BLAD: AP merge --ff-only"; cofnij
-        raport "Aktualizacja nieudana: AP merge" "git merge --ff-only AP nie przeszedl. Cofnieto do poprzedniej wersji." "z:radek,czeka-na-ciebie"
+        error "BLAD: AP merge --ff-only"; cofnij
+        raport "Aktualizacja nieudana: AP merge" "git merge --ff-only AP nie przeszedl. Cofnieto do poprzedniej wersji. Czasy krokow: $(step_times)." "z:radek,czeka-na-ciebie"
         save_result rolled_back
         exit 0
     fi
 fi
 if [ "$apgra_stan" = update ]; then
     if ! ( cd "$APGRA_DIR" && git merge --ff-only "origin/$BRANCH" >/dev/null 2>&1 ); then
-        log "BLAD: ap-gra merge --ff-only"; cofnij
-        raport "Aktualizacja nieudana: ap-gra merge" "git merge --ff-only ap-gra nie przeszedl. Cofnieto." "z:radek,czeka-na-ciebie"
+        error "BLAD: ap-gra merge --ff-only"; cofnij
+        raport "Aktualizacja nieudana: ap-gra merge" "git merge --ff-only ap-gra nie przeszedl. Cofnieto. Czasy krokow: $(step_times)." "z:radek,czeka-na-ciebie"
         save_result rolled_back
         exit 0
     fi
     APGRA_UPDATED=1
 fi
+[ -n "$AP_OLD" ]    && log_changes AP "$AP_DIR" "$AP_OLD"
+[ -n "$APGRA_OLD" ] && log_changes ap-gra "$APGRA_DIR" "$APGRA_OLD"
 
 # 4. przebudowa obrazu ap-gra i restart kontenerow (gdy ap-gra sie zmienil)
 if [ "$APGRA_UPDATED" = 1 ]; then
-    STEP="przebudowa ap-gra"
-    if ! ( cd "$APGRA_DIR" && docker compose build ap-gra >/dev/null 2>&1 && docker compose up -d >/dev/null 2>&1 ); then
-        log "BLAD: ap-gra build/up"; cofnij
-        raport "Aktualizacja nieudana: ap-gra build" "Przebudowa obrazu ap-gra albo restart kontenerow nie przeszly. Cofnieto." "z:radek,czeka-na-ciebie"
+    begin_step "przebudowa ap-gra"
+    if ! build_up "aktualizacja"; then
+        error "BLAD: ap-gra build/up"; log_build_tail; cofnij
+        raport "Aktualizacja nieudana: ap-gra build" "Przebudowa obrazu ap-gra albo restart kontenerow nie przeszly. Cofnieto. Czasy krokow: $(step_times)." "z:radek,czeka-na-ciebie"
         save_result rolled_back
         exit 0
     fi
 fi
 
 # 5. testy dymne
-STEP="testy dymne"
+begin_step "testy dymne"
 bledy=""
 # AP: kompilujemy tylko pliki, ktore ta aktualizacja zmienila (plus ap.py i
 # reader.py dla pewnosci). NIE cale repo - sa w nim pliki py3 / w budowie
@@ -312,8 +391,8 @@ if [ -z "$bledy" ] && [ "$APGRA_UPDATED" = 1 ]; then
 fi
 
 if [ -n "$bledy" ]; then
-    log "BLAD testu dymnego: $bledy"; cofnij
-    raport "Aktualizacja nieudana: test dymny" "Po aktualizacji test dymny nie przeszedl ($bledy). Cofnieto do poprzedniej, sprawdzonej wersji." "z:radek,czeka-na-ciebie"
+    error "BLAD testu dymnego: $bledy"; cofnij
+    raport "Aktualizacja nieudana: test dymny" "Po aktualizacji test dymny nie przeszedl ($bledy). Cofnieto do poprzedniej, sprawdzonej wersji. Czasy krokow: $(step_times)." "z:radek,czeka-na-ciebie"
     save_result rolled_back
     exit 0
 fi
@@ -324,6 +403,7 @@ opis="Zainstalowano nowa wersje przy starcie."
 [ -n "$AP_OLD" ]    && opis="$opis AP: $(echo "$AP_OLD" | cut -c1-7) -> $(krotki_sha "$AP_DIR")."
 [ -n "$APGRA_OLD" ] && opis="$opis ap-gra: $(echo "$APGRA_OLD" | cut -c1-7) -> $(krotki_sha "$APGRA_DIR")."
 log "OK: $opis"
+log "Czasy krokow: $(step_times). Wolne_MB=$(free_mb)"
 # Success stays in the local log only: every issue becomes a proposal in the work
 # loop, so only failures (raport above) are filed.
 log "WYNIK: Aktualizacja OK"

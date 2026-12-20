@@ -4,6 +4,7 @@
 
 from __future__ import print_function
 
+import calendar
 import json
 import os
 import shutil
@@ -124,6 +125,23 @@ class TestGrupowanie(unittest.TestCase):
         self.assertEqual(len(grupy), 2)
         self.assertEqual(grupy[0]["liczba"], 2)      # najliczniejsza pierwsza
 
+    def test_req_nie_rozbija_grupy_a_godziny_sa_w_skrocie(self):
+        zd = [
+            ("kompan", "WARNING", "kompan.poczta: empty req=a1b2c3d4", datetime(2026, 12, 17, 10, 20)),
+            ("kompan", "WARNING", "kompan.poczta: empty req=ffee0011", datetime(2026, 12, 17, 11, 5)),
+            ("kompan", "WARNING", "kompan.poczta: empty req=00aa11bb", datetime(2026, 12, 17, 9, 40)),
+        ]
+        grupy = A.grupuj(zd, set(), 1)
+        self.assertEqual(len(grupy), 1)
+        self.assertNotIn("req=", grupy[0]["przyklad"])
+        skrot = A.zbuduj_skrot(grupy, {}, 0.0, 2.0)
+        self.assertIn("- WARNING x3 (kompan) [09:40-11:05]: kompan.poczta: empty", skrot)
+
+    def test_godziny_z_dniem_i_bez_czasu(self):
+        dwa_dni = {"pierwszy": datetime(2026, 12, 16, 23, 50), "ostatni": datetime(2026, 12, 17, 0, 10)}
+        self.assertEqual(A.kiedy(dwa_dni), " [12-16 23:50 - 12-17 00:10]")
+        self.assertEqual(A.kiedy({"pierwszy": None, "ostatni": None}), "")
+
     def test_prog_odcina(self):
         zd = [("a", "WARNING", "pojedyncze ostrzezenie")]
         self.assertEqual(A.grupuj(zd, set(), 2), [])
@@ -143,6 +161,19 @@ class TestDocker(unittest.TestCase):
             return "normalna linia\nboom ERROR tak\nTraceback (most recent call last)\n"
         linie = A.czytaj_docker("x", 1.0, uruchom=fake)
         self.assertEqual(len(linie), 2)
+
+    def test_linie_uslug_z_poziomem_i_czasem(self):
+        # the shared format of the services (watki/logi.md), with docker's time in UTC
+        def fake(k, since):
+            return ("2026-12-17T09:20:41.5Z 2026-12-17 10:20:41 WARNING kompan.poczta: empty after cleaning req=a1b2c3d4\n"
+                    "2026-12-17T09:20:42Z 2026-12-17 10:20:42 INFO kompan: answer seconds=1.2\n"
+                    "2026-12-17T09:20:43Z Traceback (most recent call last)\n")
+        linie = A.czytaj_docker("x", 1.0, uruchom=fake)
+        self.assertEqual([(poziom, tresc) for _, poziom, tresc in linie], [
+            ("WARNING", "kompan.poczta: empty after cleaning req=a1b2c3d4"),
+            ("ERROR", "Traceback (most recent call last)")])
+        dt = linie[0][0]
+        self.assertEqual(dt, datetime.fromtimestamp(calendar.timegm((2026, 12, 17, 9, 20, 41, 0, 0, 0))))
 
     def test_awaria_dockera_pusto(self):
         def fake(k, since):

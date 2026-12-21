@@ -65,3 +65,6 @@ jobs:
       - name: Compile the Python 3 files
         run: |
           for f in $PY3_FILES; do python3 -m py_compile "$f"; done
+      # Needs git (not in the python:2.7 image): on the runner
+      - name: Test the PISAK2 update
+        run: python3 ablelab/test_aktualizuj_pisak2.py

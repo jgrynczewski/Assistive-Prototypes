@@ -6,7 +6,9 @@
 #
 # - START_LOG: one line per start and per end, "date LEVEL start: ...";
 #   every start has its number since the computer was turned on (nr=2 and
-#   more: AP was started again), the end - the exit code and how long AP ran
+#   more: AP was started again), the end - the exit code and how long AP ran;
+#   "koniec AP wylaczanie" - the session was closed (SIGHUP/SIGTERM: proper
+#   shutdown of the computer), a forced power-off leaves no end line
 # - OUT_LOG: what AP prints (stdout and stderr before ap.log takes it over)
 # Both rotate. Exits with the exit code of AP.
 
@@ -48,6 +50,14 @@ free_mb=$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2 {print int($4/1024)}')
 
 line INFO "start AP nr=$((count + 1)) boot=$boot wersja=${version:-?} wolne_MB=${free_mb:-?}"
 started=$(date +%s)
+# Proper shutdown: the session sends SIGHUP/SIGTERM to AP and to this script;
+# sh runs the trap once AP (the foreground command) has ended
+on_signal() {
+    line INFO "koniec AP wylaczanie sygnal=$1 czas=$(( $(date +%s) - started ))s"
+    exit $((128 + $1))
+}
+trap 'on_signal 1' HUP
+trap 'on_signal 15' TERM
 echo "=== $(date '+%Y-%m-%d %H:%M:%S') start AP nr=$((count + 1))" >>"$OUT_LOG" 2>/dev/null
 cd "$AP_DIR" || { line ERROR "brak katalogu AP"; exit 1; }
 "$PYTHON" ap.py >>"$OUT_LOG" 2>&1

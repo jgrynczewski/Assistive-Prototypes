@@ -10,13 +10,16 @@ import re
 import shutil
 import stat
 import subprocess
+import signal
 import tempfile
+import time
 import unittest
 
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uruchom_ap.sh")
 
 FAKE_PYTHON = """#!/bin/sh
 echo "AP prints $1"
+[ -n "${AP_SLEEP:-}" ] && sleep "$AP_SLEEP"
 exit "$AP_RC"
 """
 
@@ -57,6 +60,26 @@ class StartTest(unittest.TestCase):
         self.assertIn("INFO start: start AP nr=2 boot=", lines[2])  # started again
         self.assertIn("ERROR start: koniec AP kod=137 sygnal=9 czas=", lines[3])
         self.assertEqual(self.read("ap_wyjscie.log").count("AP prints ap.py"), 2)
+
+    def test_shutdown_signal(self):
+        # The session is closed: the whole group (AP and the script) gets the signal
+        for started, sig in enumerate((signal.SIGHUP, signal.SIGTERM), 1):
+            self.env["AP_SLEEP"] = "30"
+            with open(os.devnull, "w") as null:
+                proc = subprocess.Popen(["sh", SCRIPT], env=self.env, stdout=null,
+                                        stderr=subprocess.STDOUT, preexec_fn=os.setsid)
+            out_log = os.path.join(self.dir, "home", ".ablelab", "ap_wyjscie.log")
+            deadline = time.time() + 10
+            while time.time() < deadline:
+                if os.path.exists(out_log) and self.read("ap_wyjscie.log").count("AP prints") == started:
+                    break
+                time.sleep(0.05)
+            os.killpg(proc.pid, sig)
+            self.assertEqual(proc.wait(), 128 + sig)
+        lines = self.read("start.log").splitlines()
+        self.assertIn("INFO start: koniec AP wylaczanie sygnal=1 czas=", lines[1])
+        self.assertIn("INFO start: koniec AP wylaczanie sygnal=15 czas=", lines[3])
+        self.assertEqual(len(lines), 4)
 
     def test_the_log_rotates(self):
         os.makedirs(os.path.join(self.dir, "home", ".ablelab"))

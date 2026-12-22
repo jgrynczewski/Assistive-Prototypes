@@ -1,6 +1,6 @@
 # ablelab — narzędzia pętli pracy na komputerze użytkownika
 
-Narzędzia „ostatniej mili" pętli (etap 3): `aktualizuj.sh` (auto-aktualizacja na starcie, P3.1), `analityk.py` (lokalny analityk logów, P3.3), `send_counters.py` (wysyłka liczników agentów AI, ablelab-plany #87), `uruchom_ap.sh` (start AP z zapisem w logu) i `zbierz_logi.py` (jedna oś czasu logów komputera, ablelab-plany #139).
+Narzędzia „ostatniej mili" pętli (etap 3): `aktualizuj.sh` (auto-aktualizacja na starcie, P3.1), `analityk.py` (lokalny analityk logów, P3.3), `send_counters.py` (wysyłka liczników agentów AI, ablelab-plany #87), `aktualizuj_pisak2.sh` (PISAK2 w wersji do sprawdzenia), `uruchom_ap.sh` (start AP z zapisem w logu) i `zbierz_logi.py` (jedna oś czasu logów komputera, ablelab-plany #139).
 
 ## Co się stało → gdzie patrzeć
 
@@ -137,3 +137,24 @@ Raz na start komputera wysyła zakończone dni z plików `liczniki.jsonl` trzech
 ```
 
 **Testy:** `python3 ablelab/send_counters.py --dry-run` (wypisuje, co zostałoby wysłane, nic nie zmienia); jednostkowe offline: `python3 ablelab/test_send_counters.py`.
+
+## aktualizuj_pisak2.sh — PISAK2 w wersji do sprawdzenia
+
+PISAK2 (`gitlab.com/fuw_software/pisak2`, `main`) zmienia się u użytkownika **tylko wtedy, gdy ktoś poprosi o test**: znakiem jest nowy wpis w `DO_SPRAWDZENIA.md` na `main` (wpis znaczy „sprawdźcie `main` w tej chwili”, można go dopisać w dowolnym momencie). Bez nowego wpisu nic się nie zmienia, nawet gdy `main` poszedł dalej: między testami użytkownik pisze na wersji, która mu się nie zmienia pod ręką, a każda nowa przychodzi z opisem (decyzja właściciela 2026-12-22).
+
+1. `git fetch` w `~/pisak2-main` (`PISAK2_DIR`); bez sieci — bez zmian.
+2. Wersja do sprawdzenia: ostatni commit na `origin/main`, który zmienił `DO_SPRAWDZENIA.md` (wpisy tylko dochodzą na górze, więc to commit najnowszego wpisu). Ta sama co teraz — nic nie robi. Lokalne zmiany w repo — pomija.
+3. `git checkout` tego commita; `pip install -e .` tylko, gdy zmienił się `pyproject.toml`.
+4. Test dymny: `import pisak.apps.launcher.app`.
+5. Błąd albo limit czasu: powrót do poprzedniej wersji i zgłoszenie (jak `aktualizuj.sh`, z tokenem).
+6. Udało się: najnowszy wpis trafia do nowości tego komputera (`~/.ap/co_nowego_lokalne.json`, id `pisak2-SHA`) i AP mówi go raz przy starcie: „Nowa wersja PISAKa do sprawdzenia. Co nowego: … Do sprawdzenia: 1. … 2. …”. „Przygotowanie” jest dla osoby pomagającej i nie jest czytane.
+
+Wynik: `~/.ablelab/pisak2_result.json` (`ok`, `rolled_back`, `no_change`, `no_network`, `skipped`), log w `~/.ablelab/aktualizacja.log` z przedrostkiem `pisak2:`. Zawsze `exit 0`.
+
+**Wdrożenie:** PISAK2 w `~/pisak2-main` (klon `main`, `python3 -m venv .venv`, `.venv/bin/pip install -e .`), a w `~/start_pisak.sh` zaraz po `aktualizuj.sh`:
+
+```sh
+timeout 120 sh "$HOME/Assistive-Prototypes/ablelab/aktualizuj_pisak2.sh" || true
+```
+
+**Testy:** `python3 ablelab/test_aktualizuj_pisak2.py` (prawdziwy git z lokalnym „origin”, bez sieci).

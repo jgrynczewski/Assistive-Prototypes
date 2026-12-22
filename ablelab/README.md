@@ -151,6 +151,8 @@ PISAK2 (`gitlab.com/fuw_software/pisak2`, `main`) zmienia się u użytkownika **
 
 Wynik: `~/.ablelab/pisak2_result.json` (`ok`, `rolled_back`, `no_change`, `no_network`, `skipped`), log w `~/.ablelab/aktualizacja.log` z przedrostkiem `pisak2:`. Zawsze `exit 0`.
 
+**Kafel PISAK2 w AP:** `uruchom_pisak2.sh` uruchamia PISAK2 z `~/pisak2-main`, a gdy go nie ma (brak `.venv`) — starą kopię `~/pisak2/run_pisak2.sh`. Start (z wersją) i koniec (kod, czas) idą do `~/.ablelab/start.log`.
+
 **Wdrożenie:** PISAK2 w `~/pisak2-main` (klon `main`, `python3 -m venv .venv`, `.venv/bin/pip install -e .`), a w `~/start_pisak.sh` zaraz po `aktualizuj.sh`:
 
 ```sh

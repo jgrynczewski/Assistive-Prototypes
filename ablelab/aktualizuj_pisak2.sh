@@ -123,7 +123,7 @@ os.replace(news + ".tmp", news)
 PY
 }
 
-deps() { "$PISAK2_DIR/.venv/bin/pip" install --quiet -e "$PISAK2_DIR" >/dev/null 2>&1; }
+deps() { PYTHONPATH= "$PISAK2_DIR/.venv/bin/pip" install --quiet -e "$PISAK2_DIR" >/dev/null 2>&1; }
 
 # Back to the version before (and its dependencies, when they changed)
 back() {

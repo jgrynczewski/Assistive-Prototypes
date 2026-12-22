@@ -355,7 +355,7 @@ class main_menu( wx.Frame ):
                         self.mousePosition = self.winWidth - self.xBorder / 2., self.winHeight - self.yBorder / 2.
                         self.mouseCursor.move(*self.mousePosition)
 
-                        os.system("bash /home/radoslaw/pisak2/run_pisak2.sh")
+                        os.system("sh '" + self.path + "ablelab/uruchom_pisak2.sh'")  # PISAK2 from main, else the old copy
 
                         self.mousePosition = self.winWidth - 100 - self.xBorder, self.winHeight - 100 - self.yBorder
                         self.mouseCursor.move(*self.mousePosition)
@@ -541,7 +541,7 @@ class main_menu( wx.Frame ):
                                             self.mousePosition = self.winWidth - self.xBorder / 2., self.winHeight - self.yBorder / 2.
                                             self.mouseCursor.move(*self.mousePosition)
 
-                                            os.system("bash /home/radoslaw/pisak2/run_pisak2.sh")
+                                            os.system("sh '" + self.path + "ablelab/uruchom_pisak2.sh'")  # PISAK2 from main, else the old copy
 
                                             self.mousePosition = self.winWidth - 4 - self.xBorder, self.winHeight - 30 - self.yBorder
                                             self.mouseCursor.move(*self.mousePosition)

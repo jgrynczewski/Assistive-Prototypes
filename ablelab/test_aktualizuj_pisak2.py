@@ -14,6 +14,7 @@ import tempfile
 import unittest
 
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aktualizuj_pisak2.sh")
+START = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uruchom_pisak2.sh")
 
 # The smoke test: exit SMOKE_RC
 FAKE_PYTHON = """#!/bin/sh
@@ -226,6 +227,17 @@ class UpdatePisak2Test(unittest.TestCase):
         item, = self.news_items()
         self.assertEqual(item["tekst"], u"Nowa wersja PISAKa do sprawdzenia. Co nowego: poprawka.")
 
+    def test_questions_after_a_blank_line(self):
+        # The layout of the first real entry (2026-12-22): a blank line under
+        # "Do sprawdzenia:", blank lines between the points, a paragraph after them
+        self.entry(u"## 2026-12-22 — 2.1.0rc1\n\nCo nowego: dźwięki.\n\nPrzygotowanie (osoba pomagająca): "
+                   u"`sudo apt install x`.\n\nDo sprawdzenia:\n\n- Czy słychać dźwięki?\n\n"
+                   u"- Czy w Filmach widać\n  obraz?\n- Czy działa cały dzień?\n\nUwaga: to nie pytanie.\n")
+        self.run_script()
+        item, = self.news_items()
+        self.assertEqual(item["tekst"], u"Nowa wersja PISAKa do sprawdzenia. Co nowego: dźwięki. Do sprawdzenia: "
+                         u"1. Czy słychać dźwięki? 2. Czy w Filmach widać obraz? 3. Czy działa cały dzień?")
+
     def test_no_news_when_it_failed(self):
         self.entry()
         self.run_script(SMOKE_RC="1")
@@ -238,6 +250,49 @@ class UpdatePisak2Test(unittest.TestCase):
             log = f.read()
         self.assertIn("INFO pisak2: Nowy wpis do sprawdzenia", log)
         self.assertIn("INFO pisak2: WYNIK: Zainstalowano wersje do sprawdzenia", log)
+
+
+class StartPisak2Test(unittest.TestCase):
+    """uruchom_pisak2.sh: the tile of AP."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.new = os.path.join(self.dir, "pisak2-main")
+        os.makedirs(os.path.join(self.new, ".venv", "bin"))
+        executable(os.path.join(self.new, ".venv", "bin", "python"),
+                   '#!/bin/sh\necho "nowy $*" >>"$FAKE_DIR/started"\nexit "$PISAK_RC"\n')
+        self.old = os.path.join(self.dir, "run_pisak2.sh")
+        executable(self.old, '#!/bin/sh\necho stary >>"$FAKE_DIR/started"\n')
+        self.log = os.path.join(self.dir, "start.log")
+        conf = os.path.join(self.dir, "aktualizacja.conf")
+        with open(conf, "w") as f:
+            f.write("PISAK2_DIR=%s\nOLD_SCRIPT=%s\nSTART_LOG=%s\n" % tuple(
+                path.replace(os.sep, "/") for path in (self.new, self.old, self.log)))
+        self.env = dict(os.environ, ABLELAB_CONF=conf, FAKE_DIR=self.dir, PISAK_RC="0")
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def start(self, **env):
+        self.env.update(env)
+        rc = subprocess.call(["sh", START], env=self.env)
+        with open(os.path.join(self.dir, "started")) as f:
+            started = f.read().split()
+        with open(self.log) as f:
+            return rc, started, f.read().splitlines()
+
+    def test_the_new_one(self):
+        rc, started, log = self.start(PISAK_RC="3")
+        self.assertEqual((rc, started), (3, ["nowy", "-m", "pisak.apps.launcher"]))
+        self.assertIn("INFO start: start PISAK2 wersja=", log[0])
+        self.assertIn("ERROR start: koniec PISAK2 kod=3 czas=", log[1])
+
+    def test_the_old_one_without_the_new(self):
+        shutil.rmtree(os.path.join(self.new, ".venv"))
+        rc, started, log = self.start()
+        self.assertEqual((rc, started), (0, ["stary"]))
+        self.assertIn("WARNING start: start PISAK2 stara kopia", log[0])
+        self.assertIn("INFO start: koniec PISAK2 kod=0", log[1])
 
 
 if __name__ == "__main__":

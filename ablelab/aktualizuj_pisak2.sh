@@ -86,10 +86,20 @@ text = io.open(notes, encoding="utf-8").read()
 entry = re.split(r"^## ", text, flags=re.M)[1]
 paragraphs = [" ".join(p.split()) for p in entry.split("\n\n")[1:]]
 new = [p for p in paragraphs if p.startswith(u"Co nowego:")]
-checks = []
-for p in entry.split("\n\n"):
-    if p.strip().startswith(u"Do sprawdzenia:"):
-        checks = [" ".join(i.split()) for i in re.split(r"^- ", p, flags=re.M)[1:]]
+# The list under "Do sprawdzenia:", also after a blank line and with blank
+# lines between the points; it ends at the first other paragraph
+checks, inside, blank = [], False, False
+for line in entry.splitlines():
+    if line.strip().startswith(u"Do sprawdzenia:"):
+        inside, checks = True, []
+    elif inside and re.match(r"\s*- ", line):
+        checks.append(line.strip()[2:].strip())
+    elif inside and line.strip() and checks and not blank:
+        checks[-1] += " " + line.strip()
+    elif inside and line.strip() and (checks or not blank):
+        inside = False
+    blank = not line.strip()
+checks = [" ".join(c.split()) for c in checks]
 said = u"Nowa wersja PISAKa do sprawdzenia."
 if new:
     said += u" " + new[0]
@@ -113,7 +123,7 @@ os.replace(news + ".tmp", news)
 PY
 }
 
-deps() { "$PISAK2_DIR/.venv/bin/pip" install --quiet -e "$PISAK2_DIR" >/dev/null 2>&1; }
+deps() { PYTHONPATH= "$PISAK2_DIR/.venv/bin/pip" install --quiet -e "$PISAK2_DIR" >/dev/null 2>&1; }
 
 # Back to the version before (and its dependencies, when they changed)
 back() {

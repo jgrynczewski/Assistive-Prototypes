@@ -158,6 +158,10 @@ ID_RE = re.compile(r"\b[0-9A-Za-z]{12,}\b")
 SCREEN_NAMES = set([
     "WelcomeBoard", "ConversationBoard", "NarratedBoard", "AdventuresBoard",
 ])
+# Exception class names (UnicodeDecodeError, KeyboardInterrupt) are not ids
+# either: letters only, CamelCase, a known ending - keep them, so a report
+# says which exception it was (ap_log.log_exception logs "ap: wyjatek <Name>").
+EXCEPTION_NAME_RE = re.compile(r"^[A-Z][A-Za-z]*(Error|Exception|Interrupt|Exit|Warning)$")
 ROZMOWA_ID_RE = re.compile(r"\b\d{8}-\d{6}-[0-9a-f]{3,}\b")
 # The id of one request (X-Request-ID, watki/logi.md): different in every line
 REQ_RE = re.compile(r"\s*\breq=\S+")
@@ -216,6 +220,14 @@ def zbuduj_slownik_imion(dane_dir):
     return terminy
 
 
+def _keep_or_wipe_id(match):
+    """Keeps screen and exception names, replaces any other long word with <id>."""
+    word = match.group(0)
+    if word in SCREEN_NAMES or EXCEPTION_NAME_RE.match(word):
+        return word
+    return "<id>"
+
+
 def anonimizuj(tekst, imiona):
     """Wymazuje dane osobowe z pojedynczego fragmentu tekstu."""
     if not tekst:
@@ -227,7 +239,7 @@ def anonimizuj(tekst, imiona):
     for term in sorted(imiona, key=len, reverse=True):
         if term and term.lower() in t.lower():
             t = re.sub(re.escape(term), "<osoba>", t, flags=re.IGNORECASE)
-    t = ID_RE.sub(lambda m: m.group(0) if m.group(0) in SCREEN_NAMES else "<id>", t)
+    t = ID_RE.sub(_keep_or_wipe_id, t)
     return t
 
 

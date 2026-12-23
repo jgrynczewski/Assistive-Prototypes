@@ -87,6 +87,19 @@ class TestAnonimizacja(unittest.TestCase):
         self.assertIn("WelcomeBoard", out)
         self.assertIn("<id>", out)          # other long ids still wiped
 
+    def test_keeps_exception_names(self):
+        for name in ("UnicodeDecodeError", "KeyboardInterrupt", "SystemExit",
+                     "AttributeError", "DeprecationWarning"):
+            out = A.anonimizuj("ap: wyjatek " + name, set())
+            self.assertEqual(out, "ap: wyjatek " + name)
+        # ids and long words without a known ending are still wiped
+        self.assertEqual(A.anonimizuj("ap: wyjatek a1b2c3d4e5f6a7", set()),
+                         "ap: wyjatek <id>")
+        self.assertEqual(A.anonimizuj("ap: wyjatek Abcdef1234Error", set()),
+                         "ap: wyjatek <id>")
+        self.assertEqual(A.anonimizuj("ap: wyjatek Wiadomosciowanie", set()),
+                         "ap: wyjatek <id>")
+
     def test_podpis_grupuje_rozne_liczby(self):
         a = A.podpis("Error code 404 at 12:00", set())
         b = A.podpis("Error code 500 at 13:30", set())

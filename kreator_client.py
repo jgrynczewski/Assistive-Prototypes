@@ -43,7 +43,10 @@ def _request(method, path, body=None, base=BASE_URL):
             error = json.loads(e.read()).get('error', '')
         except Exception:
             error = ''
-        _log.error('%s %s -> HTTP %s %s req=%s s=%s', method, url, e.code, error, req, ap_log.took(start))
+        # 409: the request no longer fits the state (e.g. WROC just as the screen changed) - the
+        # board shows the current state, nothing is wrong: a warning, not an error in the report
+        level = logging.WARNING if e.code == 409 else logging.ERROR
+        _log.log(level, '%s %s -> HTTP %s %s req=%s s=%s', method, url, e.code, error, req, ap_log.took(start))
         if e.code == 409:
             raise gra_client.GraError('state', error)
         raise gra_client.GraError('server', 'HTTP %s' % e.code)

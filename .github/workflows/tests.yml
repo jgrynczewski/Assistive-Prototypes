@@ -37,6 +37,7 @@ jobs:
         modules/pilots/songPilot_underConstr.py
       TESTS: >-
         test_co_nowego.py
+        test_kreator_client.py
         test_poems.py
         test_reader.py
         test_youtube_db.py

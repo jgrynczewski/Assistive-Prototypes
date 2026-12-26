@@ -45,7 +45,7 @@ LINE_PAUSE = 600            # [ms] przerwa miedzy liniami tekstu (jak miedzy zda
 PARAGRAPH_PAUSE = 1000      # [ms] przed nowym akapitem
 TYPE_TICK = 40              # [ms] krok wypisywania tekstu
 CHARS_PER_SECOND = 14.0     # tempo wypisywania linii bez nagrania
-OPTION_PAUSE = 1000         # [ms] po przeczytaniu przycisku, zanim skanowanie przejdzie dalej
+OPTION_PAUSE = 2000         # [ms] po przeczytaniu przycisku, zanim skanowanie przejdzie dalej
                             # (parametr gameOptionPause w pliku parameters)
 CONFIRM_PAUSE = 150         # [ms] miedzy "Twój wybór:" a nazwa opcji
 AFTER_CONFIRM = 500         # [ms] po potwierdzeniu, przed nastepna scena

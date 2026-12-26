@@ -43,5 +43,8 @@
  {"id": "2026-12-18-kompan-brak-srodkow",
   "data": "2026-12-18",
   "tekst": "Gdy skończą się środki na AI, Kompan powie to wprost i nie będzie prosić o ponowną próbę. Wiadomości można wtedy czytać jak zwykle.",
-  "wymaga": "kompan"}
+  "wymaga": "kompan"},
+ {"id": "2026-12-26-dluzsza-przerwa-skanowania",
+  "data": "2026-12-26",
+  "tekst": "Kompan i gry czekają teraz dłużej po przeczytaniu przycisku. Jest więcej czasu na naciśnięcie."}
 ]

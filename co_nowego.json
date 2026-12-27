@@ -46,5 +46,21 @@
   "wymaga": "kompan"},
  {"id": "2026-12-26-dluzsza-przerwa-skanowania",
   "data": "2026-12-26",
-  "tekst": "Kompan i gry czekają teraz dłużej po przeczytaniu przycisku. Jest więcej czasu na naciśnięcie."}
+  "tekst": "Kompan i gry czekają teraz dłużej po przeczytaniu przycisku. Jest więcej czasu na naciśnięcie."},
+ {"id": "2026-12-27-kompan-napisz-list",
+  "data": "2026-12-27",
+  "tekst": "W Kompanie jest przycisk Napisz list. Wybierasz, do kogo i o czym, a potem piszecie list krok po kroku. Odłożony list poczeka.",
+  "wymaga": "kompan"},
+ {"id": "2026-12-27-kompan-list-z-rozmowy",
+  "data": "2026-12-27",
+  "tekst": "Kompan może w rozmowie zaproponować: Napisz o tym list. Po wysłaniu wracasz do rozmowy w to samo miejsce. Odpowiedź na wiadomość też piszecie w ten sposób.",
+  "wymaga": "kompan"},
+ {"id": "2026-12-27-kompan-rozmowa-kilku-osob",
+  "data": "2026-12-27",
+  "tekst": "Gdy kilka osób pisze w jednej rozmowie mailowej, Kompan pokazuje wiadomości razem, po kolei, z imieniem przed każdą. Odpowiedź może pójść do wszystkich naraz.",
+  "wymaga": "kompan"},
+ {"id": "2026-12-27-kompan-nagrania-z-maili",
+  "data": "2026-12-27",
+  "tekst": "Nagrania przysłane w mailu, na przykład wiadomość głosową, można teraz odsłuchać w Kompanie.",
+  "wymaga": "kompan"}
 ]

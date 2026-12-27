@@ -3,7 +3,7 @@
 # Sends the daily sums of the AI agents of this computer to the server
 # (ablelab-plany #87; the server: wicero functions/liczniki_api.py).
 #
-# Reads the finished days from the liczniki.jsonl files of the three agents
+# Reads the finished days from the liczniki.jsonl files of the agents
 # (Kompan and the creator write them in ap-gra, the log analyst in ~/.ablelab)
 # and sends the days not sent yet to POST <URL>/v1/counters with the header
 # X-Klucz. Only numbers go out: each line is rebuilt from the known fields.
@@ -48,7 +48,10 @@ DEFAULTS = {
 }
 # agent -> the config key of its file
 AGENTS = (
-    ("user.kompan", "KOMPAN_FILE"),
+    ("user.kompan", "KOMPAN_FILE"),          # the conversation
+    ("user.kompan.listy", "KOMPAN_FILE"),    # Kompan's skills, apart (ablelab-plany #169)
+    ("user.kompan.wiersze", "KOMPAN_FILE"),
+    ("user.kompan.gry", "KOMPAN_FILE"),      # the conversation about a game idea (#170)
     ("user.creator", "CREATOR_FILE"),
     ("user.log_analyst", "ANALYST_FILE"),
 )
@@ -56,6 +59,9 @@ DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 FIELDS = ("agent", "day", "model", "tokens", "usd", "runs", "done", "time", "quality")
 BATCH = 100        # the server takes at most 400 lines at once
 TIMEOUT = 20
+# The server does not know the agent yet (its update is not deployed): the
+# days wait for the next run instead of being skipped for good
+UNKNOWN_AGENT = "unknown agent"
 
 
 def read_config():
@@ -134,7 +140,7 @@ def day_lines(path, agent, after):
 
 
 def post(cfg, lines):
-    """POST the lines; returns the HTTP status (0 = no connection)."""
+    """POST the lines; returns the HTTP status (0 = no connection, UNKNOWN_AGENT)."""
     body = json.dumps({"lines": lines}).encode("utf-8")
     req = Request(cfg["URL"].rstrip("/") + "/v1/counters", data=body, headers={
         "X-Klucz": cfg["KEY"],
@@ -146,6 +152,13 @@ def post(cfg, lines):
         answer.read()
         return 200
     except HTTPError as error:
+        if error.code == 400:
+            try:
+                text = error.read().decode("utf-8", "replace")
+            except (IOError, OSError, ValueError):
+                text = ""
+            if ".agent: one of" in text:
+                return UNKNOWN_AGENT
         return error.code
     except (URLError, IOError, OSError, ValueError):
         return 0
@@ -154,16 +167,21 @@ def post(cfg, lines):
 def send_agent(cfg, lines, log):
     """Sends the lines of one agent, oldest first.
 
-    Returns (the last day the server has, False when a send failed and the
-    rest waits for the next run). A batch the server rejects as wrong (400)
+    Returns (the last day the server has, True / False when a send failed
+    and the rest waits for the next run / UNKNOWN_AGENT when the server does
+    not know this agent yet - only its days wait). A batch the server rejects as wrong (400)
     goes again line by line, so one bad day skips only itself."""
     last = None
     for start in range(0, len(lines), BATCH):
         batch = lines[start:start + BATCH]
         status = post(cfg, batch)
+        if status == UNKNOWN_AGENT:
+            return last, UNKNOWN_AGENT
         if status == 400:
             for line in batch:
                 status = post(cfg, [line])
+                if status == UNKNOWN_AGENT:
+                    return last, UNKNOWN_AGENT
                 if status == 400:
                     log("Rejected by the server, skipped: {0} {1}".format(line["agent"], line["day"]))
                 elif status != 200:
@@ -203,7 +221,9 @@ def main(argv):
                 write_state(cfg["STATE_DIR"], state)
             except (IOError, OSError):
                 log("Could not save {0}.".format(state_path))
-        if ok:
+        if ok == UNKNOWN_AGENT:
+            log("{0}: the server does not know it yet - its days wait.".format(agent))
+        elif ok:
             log("{0}: sent {1} day(s), up to {2}.".format(agent, len(lines), last))
         else:
             log("{0}: no connection or a server error, the rest goes next time.".format(agent))

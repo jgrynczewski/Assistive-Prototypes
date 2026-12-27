@@ -46,9 +46,5 @@
   "wymaga": "kompan"},
  {"id": "2026-12-26-dluzsza-przerwa-skanowania",
   "data": "2026-12-26",
-  "tekst": "Kompan i gry czekają teraz dłużej po przeczytaniu przycisku. Jest więcej czasu na naciśnięcie."},
- {"id": "2026-12-27-kompan-jeszcze-chwila",
-  "data": "2026-12-27",
-  "tekst": "Gdy Kompan dłużej myśli, co dziesięć sekund mówi „Jeszcze chwila…”. Wróć i Zakończ można wybrać po około 25 sekundach, żeby odpowiedź nie przepadła.",
-  "wymaga": "kompan"}
+  "tekst": "Kompan i gry czekają teraz dłużej po przeczytaniu przycisku. Jest więcej czasu na naciśnięcie."}
 ]

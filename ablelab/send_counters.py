@@ -51,6 +51,7 @@ AGENTS = (
     ("user.kompan", "KOMPAN_FILE"),          # the conversation
     ("user.kompan.listy", "KOMPAN_FILE"),    # Kompan's skills, apart (ablelab-plany #169)
     ("user.kompan.wiersze", "KOMPAN_FILE"),
+    ("user.kompan.gry", "KOMPAN_FILE"),      # the conversation about a game idea (#170)
     ("user.creator", "CREATOR_FILE"),
     ("user.log_analyst", "ANALYST_FILE"),
 )

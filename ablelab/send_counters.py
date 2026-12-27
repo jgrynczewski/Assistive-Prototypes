@@ -3,7 +3,7 @@
 # Sends the daily sums of the AI agents of this computer to the server
 # (ablelab-plany #87; the server: wicero functions/liczniki_api.py).
 #
-# Reads the finished days from the liczniki.jsonl files of the three agents
+# Reads the finished days from the liczniki.jsonl files of the agents
 # (Kompan and the creator write them in ap-gra, the log analyst in ~/.ablelab)
 # and sends the days not sent yet to POST <URL>/v1/counters with the header
 # X-Klucz. Only numbers go out: each line is rebuilt from the known fields.
@@ -48,7 +48,9 @@ DEFAULTS = {
 }
 # agent -> the config key of its file
 AGENTS = (
-    ("user.kompan", "KOMPAN_FILE"),
+    ("user.kompan", "KOMPAN_FILE"),          # the conversation
+    ("user.kompan.listy", "KOMPAN_FILE"),    # Kompan's skills, apart (ablelab-plany #169)
+    ("user.kompan.wiersze", "KOMPAN_FILE"),
     ("user.creator", "CREATOR_FILE"),
     ("user.log_analyst", "ANALYST_FILE"),
 )

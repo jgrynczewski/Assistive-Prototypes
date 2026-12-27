@@ -112,6 +112,16 @@ class TestSend(unittest.TestCase):
         self.assertEqual([[(l["agent"], l["day"]) for l in p] for p in server.posts],
                          [[("user.creator", "2026-12-10")]])
 
+    def test_kompans_skills_from_the_same_file_apart(self):
+        # ablelab-plany #169: the conversation, Listy and Wiersze in one liczniki.jsonl
+        self.add("user.kompan", line("user.kompan", "2026-12-10"), line("user.kompan.listy", "2026-12-10"),
+                 line("user.kompan.wiersze", "2026-12-10"))
+        server = self.run_with(Server())
+        self.assertEqual(sorted(p[0]["agent"] for p in server.posts),
+                         ["user.kompan", "user.kompan.listy", "user.kompan.wiersze"])
+        self.assertEqual(self.state(), {"user.kompan": "2026-12-10", "user.kompan.listy": "2026-12-10",
+                                        "user.kompan.wiersze": "2026-12-10"})
+
     def test_no_connection_keeps_the_days_for_the_next_run(self):
         self.add("user.kompan", line("user.kompan", "2026-12-10"))
         self.add("user.creator", line("user.creator", "2026-12-10"))

@@ -13,7 +13,7 @@ Rozmowa z AI na dowolny temat: Kompan z czasem coraz lepiej zna użytkownika, mo
 - Wszystkie ustalenia, architektura i plan etapów do odhaczania: `docs/kompan.md` w repo `ap-gra`
 - Serwer: usługa `ap-gra-kompan` w `ap-gra`, port 8768
 - W tym repozytorium: `kompan_client.py`, `modules/kompan.py`, kafelek KOMPAN na planszy NOWE (zamiast pustego pola), ikona. Brakuje nagrania `sounds/kompan.ogg` (do tego czasu głos AP)
-- Plansza jak rozmowa o grze (`modules/kreator.py`, `gra.NarratedBoard`)
+- Plansza jak dawna rozmowa o grze (`gra.NarratedBoard`)
 
 ## Do zrobienia przez Ciebie
 

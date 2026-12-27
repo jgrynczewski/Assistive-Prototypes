@@ -66,5 +66,9 @@
  {"id": "2026-12-27-kompan-wiersze",
   "data": "2026-12-27",
   "tekst": "Wiersze piszesz teraz z Kompanem w osobnej części, krok po kroku, aż do zapisania. W rozmowie Kompan może zaproponować: Napiszmy o tym wiersz.",
+  "wymaga": "kompan"},
+ {"id": "2026-12-27-kompan-jeszcze-chwila",
+  "data": "2026-12-27",
+  "tekst": "Gdy Kompan dłużej się zastanawia, co jakiś czas mówi: Jeszcze chwila. Wiesz wtedy, że dalej pracuje nad odpowiedzią.",
   "wymaga": "kompan"}
 ]

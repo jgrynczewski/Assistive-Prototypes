@@ -167,22 +167,21 @@ def post(cfg, lines):
 def send_agent(cfg, lines, log):
     """Sends the lines of one agent, oldest first.
 
-    Returns (the last day the server has, False when a send failed and the
-    rest waits for the next run). A batch the server rejects as wrong (400)
+    Returns (the last day the server has, True / False when a send failed
+    and the rest waits for the next run / UNKNOWN_AGENT when the server does
+    not know this agent yet - only its days wait). A batch the server rejects as wrong (400)
     goes again line by line, so one bad day skips only itself."""
     last = None
     for start in range(0, len(lines), BATCH):
         batch = lines[start:start + BATCH]
         status = post(cfg, batch)
         if status == UNKNOWN_AGENT:
-            log("The server does not know {0} yet - the days wait.".format(batch[0]["agent"]))
-            return last, False
+            return last, UNKNOWN_AGENT
         if status == 400:
             for line in batch:
                 status = post(cfg, [line])
                 if status == UNKNOWN_AGENT:
-                    log("The server does not know {0} yet - the days wait.".format(line["agent"]))
-                    return last, False
+                    return last, UNKNOWN_AGENT
                 if status == 400:
                     log("Rejected by the server, skipped: {0} {1}".format(line["agent"], line["day"]))
                 elif status != 200:
@@ -222,7 +221,9 @@ def main(argv):
                 write_state(cfg["STATE_DIR"], state)
             except (IOError, OSError):
                 log("Could not save {0}.".format(state_path))
-        if ok:
+        if ok == UNKNOWN_AGENT:
+            log("{0}: the server does not know it yet - its days wait.".format(agent))
+        elif ok:
             log("{0}: sent {1} day(s), up to {2}.".format(agent, len(lines), last))
         else:
             log("{0}: no connection or a server error, the rest goes next time.".format(agent))

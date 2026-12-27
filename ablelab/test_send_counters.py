@@ -141,9 +141,10 @@ class TestSend(unittest.TestCase):
 
     def test_an_agent_the_server_does_not_know_yet_waits(self):
         self.add("user.kompan", line("user.kompan", "2026-12-09"), line("user.kompan", "2026-12-10"))
+        self.add("user.creator", line("user.creator", "2026-12-09"))
         server = self.run_with(Server(statuses=[S.UNKNOWN_AGENT]))
-        self.assertEqual(len(server.posts), 1)
         self.assertNotIn("user.kompan", self.state())
+        self.assertEqual(self.state()["user.creator"], "2026-12-09")  # the other agents still go
         server = self.run_with(Server())  # after the server's update
         self.assertEqual(self.state()["user.kompan"], "2026-12-10")
 

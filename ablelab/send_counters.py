@@ -59,6 +59,9 @@ DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 FIELDS = ("agent", "day", "model", "tokens", "usd", "runs", "done", "time", "quality")
 BATCH = 100        # the server takes at most 400 lines at once
 TIMEOUT = 20
+# The server does not know the agent yet (its update is not deployed): the
+# days wait for the next run instead of being skipped for good
+UNKNOWN_AGENT = "unknown agent"
 
 
 def read_config():
@@ -137,7 +140,7 @@ def day_lines(path, agent, after):
 
 
 def post(cfg, lines):
-    """POST the lines; returns the HTTP status (0 = no connection)."""
+    """POST the lines; returns the HTTP status (0 = no connection, UNKNOWN_AGENT)."""
     body = json.dumps({"lines": lines}).encode("utf-8")
     req = Request(cfg["URL"].rstrip("/") + "/v1/counters", data=body, headers={
         "X-Klucz": cfg["KEY"],
@@ -149,6 +152,13 @@ def post(cfg, lines):
         answer.read()
         return 200
     except HTTPError as error:
+        if error.code == 400:
+            try:
+                text = error.read().decode("utf-8", "replace")
+            except (IOError, OSError, ValueError):
+                text = ""
+            if ".agent: one of" in text:
+                return UNKNOWN_AGENT
         return error.code
     except (URLError, IOError, OSError, ValueError):
         return 0
@@ -164,9 +174,15 @@ def send_agent(cfg, lines, log):
     for start in range(0, len(lines), BATCH):
         batch = lines[start:start + BATCH]
         status = post(cfg, batch)
+        if status == UNKNOWN_AGENT:
+            log("The server does not know {0} yet - the days wait.".format(batch[0]["agent"]))
+            return last, False
         if status == 400:
             for line in batch:
                 status = post(cfg, [line])
+                if status == UNKNOWN_AGENT:
+                    log("The server does not know {0} yet - the days wait.".format(line["agent"]))
+                    return last, False
                 if status == 400:
                     log("Rejected by the server, skipped: {0} {1}".format(line["agent"], line["day"]))
                 elif status != 200:

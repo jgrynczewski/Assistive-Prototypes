@@ -139,6 +139,14 @@ class TestSend(unittest.TestCase):
         self.assertEqual(len(server.posts), 4)    # the batch, then line by line
         self.assertEqual(self.state()["user.kompan"], "2026-12-11")
 
+    def test_an_agent_the_server_does_not_know_yet_waits(self):
+        self.add("user.kompan", line("user.kompan", "2026-12-09"), line("user.kompan", "2026-12-10"))
+        server = self.run_with(Server(statuses=[S.UNKNOWN_AGENT]))
+        self.assertEqual(len(server.posts), 1)
+        self.assertNotIn("user.kompan", self.state())
+        server = self.run_with(Server())  # after the server's update
+        self.assertEqual(self.state()["user.kompan"], "2026-12-10")
+
     def test_long_backlog_goes_in_batches(self):
         self.add("user.kompan", *[line("user.kompan", "2026-%02d-%02d" % (m, d))
                                   for m in range(1, 11) for d in range(1, 26)])

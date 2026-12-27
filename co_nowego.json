@@ -62,5 +62,9 @@
  {"id": "2026-12-27-kompan-nagrania-z-maili",
   "data": "2026-12-27",
   "tekst": "Nagrania przysłane w mailu, na przykład wiadomość głosową, można teraz odsłuchać w Kompanie.",
+  "wymaga": "kompan"},
+ {"id": "2026-12-27-kompan-wiersze",
+  "data": "2026-12-27",
+  "tekst": "Wiersze piszesz teraz z Kompanem w osobnej części, krok po kroku, aż do zapisania. W rozmowie Kompan może zaproponować: Napiszmy o tym wiersz.",
   "wymaga": "kompan"}
 ]

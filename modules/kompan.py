@@ -28,7 +28,7 @@ serwerze, takze po restarcie. Calosc jest zapisana w logu na serwerze
 (dane-kompan/rozmowy/<id>/log.jsonl w ap-gra).
 """
 
-import os, sys, logging
+import os, sys, logging, time
 
 import wx
 
@@ -42,6 +42,11 @@ _log = logging.getLogger('gra')
 POLL = 1000            # [ms] co ile pytac o stan, gdy AI mysli
 MAX_POLL_ERRORS = 10   # tyle nieudanych pytan pod rzad - Kompan przestal dzialac
 MIN_FONT = 8
+# "Myślę...": the user often went back thinking nothing happens (ablelab-plany #165).
+# Scanning (WRÓĆ / ZAKOŃCZ) starts this long after "Myślę..." is shown, and
+# "Jeszcze chwila..." is said every STILL_WORKING_EVERY while the AI thinks
+THINKING_SCAN_AFTER = 25000  # [ms]
+STILL_WORKING_EVERY = 10000  # [ms]
 
 # Stany rozmowy (kompan/rozmowa.py w ap-gra)
 MYSLI, PYTANIE, BLAD, LIMIT, PRZEGLAD, PRZEKAZ = 'mysli', 'pytanie', 'blad', 'limit', 'przeglad', 'przekaz'
@@ -141,6 +146,7 @@ class KompanBoard(gra.NarratedBoard):
         self.seq = 0             # rosnie przy kazdym zapytaniu - stare odpowiedzi pomijane
         self.polling = False
         self.pollErrors = 0
+        self.thinkingSince = None  # time.time() when "Myślę..." was shown; None - the AI is not thinking
 
         gra.NarratedBoard.__init__(self, parent, health.get('interface', {}),
                                    [('BLISKO', 'blisko'), ('INNE', 'inne_propozycje'),
@@ -155,9 +161,14 @@ class KompanBoard(gra.NarratedBoard):
                                     ('PRZYPUSZCZENIE', 'przypuszczenie'),
                                     ('KONIEC_NOTATEK', 'koniec_notatek'),
                                     ('BRAK_NOTATEK', 'brak_notatek'), ('USUNALEM', 'usunalem'),
-                                    ('PRZECZYTAJ', 'przeczytaj'), ('POZNIEJ', 'pozniej')])
+                                    ('PRZECZYTAJ', 'przeczytaj'), ('POZNIEJ', 'pozniej'),
+                                    ('JESZCZE_CHWILA', 'jeszcze_chwila')])
+        # Older server (no "Jeszcze chwila..." recording) - milena says it
+        self.speech['JESZCZE_CHWILA'] = self.speech.get('JESZCZE_CHWILA') or u'Jeszcze chwila...'
         self.poller = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self._poll, self.poller)
+        self.stillWorking = wx.Timer(self)
+        self.Bind(wx.EVT_TIMER, self._stillWorking, self.stillWorking)
 
         # Piec przyciskow w rzedzie: napisy musza sie zmiescic
         bottom = self.bottomButtons()
@@ -223,6 +234,48 @@ class KompanBoard(gra.NarratedBoard):
         self.setButtons([], self._bottom(canGoBack))
         self.setSegments([self._line('MYSLE', u'Myślę...')])
         self.startReading()
+
+    def _stopThinking(self):
+        self.thinkingSince = None
+        self.stillWorking.Stop()
+
+    def _scanWait(self):
+        """[ms] until scanning may start on "Myślę..."; 0 - at once."""
+        if self.thinkingSince is None:
+            return 0
+        return max(0, THINKING_SCAN_AFTER - int((time.time() - self.thinkingSince) * 1000))
+
+    def _doneReading(self):
+        # "Myślę..." read: scanning only after THINKING_SCAN_AFTER (a press before does nothing)
+        wait = self._scanWait()
+        if wait > 0:
+            self.resetScanning()
+            self.later = wx.CallLater(wait, self._scanAfterThinking, self.readId)
+            return
+        gra.NarratedBoard._doneReading(self)
+
+    def _scanAfterThinking(self, readId):
+        if not self or readId != self.readId:
+            return
+        self.later = None
+        gra.NarratedBoard._doneReading(self)
+
+    def _stillWorking(self, event):
+        """Every STILL_WORKING_EVERY while the AI thinks: "Jeszcze chwila...".
+        While scanning, scanning waits until it is said."""
+        if not self or self.busy or self.thinkingSince is None:
+            return
+        readId = self.readId
+        scanning = self.stoper.IsRunning()
+        self.stoper.Stop()
+        delay = self._speak('JESZCZE_CHWILA')
+        if scanning:
+            wx.CallLater(int(delay * 1000) + self.optionPause, self._resumeScanning, readId)
+
+    def _resumeScanning(self, readId):
+        if not self or readId != self.readId or self.busy or self.thinkingSince is None:
+            return
+        resume(self)
 
     def _item(self, key, item):
         """Przycisk z tekstem i nagraniem od serwera."""
@@ -326,6 +379,8 @@ class KompanBoard(gra.NarratedBoard):
     def apply(self, view):
         """Pokaz stan rozmowy z serwera (albo ekran WIADOMOŚCI)."""
         status = view['status']
+        if status != MYSLI:
+            self._stopThinking()
         if status == KONIEC and self.backOnEnd:  # e.g. the game was handed off: the games board again
             self.onExit()
             return
@@ -340,6 +395,9 @@ class KompanBoard(gra.NarratedBoard):
             self.cid = view['id']
         canGoBack = view['mozna_wrocic']
         if status == MYSLI:
+            if self.thinkingSince is None:
+                self.thinkingSince = time.time()
+                self.stillWorking.Start(STILL_WORKING_EVERY)
             if self.shown != (MYSLI, canGoBack):  # "Myślę..." czytane raz
                 self.shown = (MYSLI, canGoBack)
                 self._showThinking(canGoBack)
@@ -500,4 +558,5 @@ class KompanBoard(gra.NarratedBoard):
             return
         ACTIVE = False
         self.poller.Stop()
+        self._stopThinking()
         gra.NarratedBoard.onExit(self)

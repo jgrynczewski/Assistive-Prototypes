@@ -225,11 +225,18 @@ class KompanBoard(gra.NarratedBoard):
             size -= 1
 
     def setButtons(self, options, bottom):
+        shown = min(len(options), len(self.optionWindows))
+        # More than 4 answers: the text keeps its share of the screen (6 : 4 + 1),
+        # the scene length limit in ap-gra (engine/screen.py) is counted for it
+        textShare = max(6, (6 * (shown + 1) + 4) // 5)
+        self.vbox.GetItem(self.topPanel).SetProportion(textShare)
         gra.NarratedBoard.setButtons(self, options, bottom)
         width = self.winWidth - 4 * self.xBorder
+        # The height from the screen, not from GetSize: the first screen is set
+        # before the window is maximized (GetSize is still the small default)
+        row = (self.winHeight - (shown + 3) * self.xBorder) // (textShare + shown + 1)
+        height = row - 2 * self.xBorder
         for option, b in zip(options, self.optionWindows):
-            # The height is known after Layout (in setButtons above); 0 = not laid out yet
-            height = b.GetSize()[1] - 2 * self.xBorder
             b.SetFont(self._fittingFont([option[1]], width, height if height > 0 else None))
             b.Refresh()
 

@@ -244,25 +244,20 @@ class KompanBoard(gra.NarratedBoard):
         More answers: only as much as the text needs at its full size (a short
         question, e.g. "Jaka to sprawa?", leaves the rest to the buttons), at most
         the old share - the scene length limit in ap-gra (engine/screen.py).
-        True - the share or the minimum height has changed."""
+        True - the share has changed."""
         shown = getattr(self, 'shownOptions', 0)
-        share, least = 6, -1
+        share = 6
         if shown > 4:
             rows = shown + 1
             height = self._usableHeight() - (shown + 3) * self.xBorder
             # Half a line spare: sizer rounding must not make the text smaller
             need = self._textHeight(text) + 2 * self.text.margin + self.text.baseSize
             share = -(-rows * need // max(1, height - need))
-            cap = (6 * rows + 4) // 5
-            share = max(2, min(share, cap))
-            # Buttons taller than their share (a GTK button's padding) must not take
-            # the room from the text: it keeps what it needs, at most the old share
-            # (a longer text gets smaller, the buttons stay on the screen)
-            least = min(need, height * cap // (cap + rows))
-        if (share, least) == getattr(self, 'textLayout', None):
+            share = max(2, min(share, (6 * rows + 4) // 5))
+        # No minimum height for the text: if buttons need more room, the text gets
+        # a little smaller (TextPanel), ZAKOŃCZ never leaves the screen
+        if share == getattr(self, 'textShare', None):
             return False
-        self.textLayout = (share, least)
-        self.topPanel.SetMinSize((-1, least))
         self.textShare = share
         self.vbox.GetItem(self.topPanel).SetProportion(share)
         return True

@@ -246,7 +246,7 @@ class KompanBoard(gra.NarratedBoard):
         the old share - the scene length limit in ap-gra (engine/screen.py).
         True - the share has changed."""
         shown = getattr(self, 'shownOptions', 0)
-        share = 6
+        share, least = 6, -1
         if shown > 4:
             rows = shown + 1
             height = self._usableHeight() - (shown + 3) * self.xBorder
@@ -254,6 +254,10 @@ class KompanBoard(gra.NarratedBoard):
             need = self._textHeight(text) + 2 * self.text.margin + self.text.baseSize
             share = -(-rows * need // max(1, height - need))
             share = max(2, min(share, (6 * rows + 4) // 5))
+            # Buttons taller than their share (a GTK button's padding) must not take
+            # the room from the text: it keeps at least what it needs
+            least = need
+        self.topPanel.SetMinSize((-1, least))
         if share == getattr(self, 'textShare', None):
             return False
         self.textShare = share

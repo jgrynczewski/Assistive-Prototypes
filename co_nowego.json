@@ -46,9 +46,5 @@
   "wymaga": "kompan"},
  {"id": "2026-12-26-dluzsza-przerwa-skanowania",
   "data": "2026-12-26",
-  "tekst": "Kompan i gry czekają teraz dłużej po przeczytaniu przycisku. Jest więcej czasu na naciśnięcie."},
- {"id": "2026-12-27-gry-z-kompanem",
-  "data": "2026-12-27",
-  "tekst": "Nowe gry wymyślasz teraz razem z Kompanem: przycisk Stwórz grę otwiera Kompana. A gdy w rozmowie pojawi się coś ciekawego, Kompan sam zaproponuje: Zróbmy z tego grę.",
-  "wymaga": "kompan"}
+  "tekst": "Kompan i gry czekają teraz dłużej po przeczytaniu przycisku. Jest więcej czasu na naciśnięcie."}
 ]

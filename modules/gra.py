@@ -250,6 +250,8 @@ class NarratedBoard(board.Board):
     [(klucz przycisku, nazwa w interface)]."""
 
     columnsOnly = True
+    # Places for answers above the fixed buttons; a board may have more (Kompan)
+    maxOptions = MAX_OPTIONS
 
     def __init__(self, parent, interface, voiceKeys):
         self.interface = interface
@@ -264,7 +266,7 @@ class NarratedBoard(board.Board):
         self.busy = False
         self.side = None
 
-        buttons = [{'key': 'OPCJA%d' % i, 'text': u''} for i in range(1, MAX_OPTIONS + 1)]
+        buttons = [{'key': 'OPCJA%d' % i, 'text': u''} for i in range(1, self.maxOptions + 1)]
         buttons += self.bottomButtons()
         board.Board.__init__(self, parent, buttons, rows=1, columns=len(buttons))
         self.stoper.Stop()  # skanowanie - dopiero po przeczytaniu tekstu
@@ -313,7 +315,7 @@ class NarratedBoard(board.Board):
         font = wx.Font(self.tableFontSize * 2 / 3, wx.SWISS, wx.NORMAL, wx.BOLD)
         self.windows = {}
         self.optionWindows = []
-        for button in self.buttons[:MAX_OPTIONS]:
+        for button in self.buttons[:self.maxOptions]:
             b = self.makeButton(self, button, font)
             self.windows[button['key']] = b
             self.optionWindows.append(b)
@@ -325,7 +327,7 @@ class NarratedBoard(board.Board):
         # Ktory przycisk jest ostatni, zalezy od ekranu (czesc bywa ukryta) -
         # odstep po prawej ustawia setButtons (_fitBottom)
         bottom = wx.BoxSizer(wx.HORIZONTAL)
-        for button in self.buttons[MAX_OPTIONS:]:
+        for button in self.buttons[self.maxOptions:]:
             b = self.makeButton(self, button, font)
             self.windows[button['key']] = b
             bottom.Add(b, 1, wx.EXPAND | wx.RIGHT, self.xBorder)
@@ -340,6 +342,10 @@ class NarratedBoard(board.Board):
         """options: [(klucz, napis, nagranie, dlugosc nagrania [s])] - na
         przyciskach opcji, od gory; bottom - klucze stalych przyciskow
         widocznych pod opcjami. Skanowanie: opcje, potem stale przyciski."""
+        if len(options) > len(self.optionWindows):
+            # Never drop answers silently: the user would not know they exist
+            _log.error(u'%s: %d answers, only %d places - not shown: %s', self.__class__.__name__, len(options),
+                       len(self.optionWindows), u', '.join(o[1] for o in options[len(self.optionWindows):]))
         keys, windows = [], []
         for i, b in enumerate(self.optionWindows):
             if i < len(options):
@@ -354,7 +360,7 @@ class NarratedBoard(board.Board):
                 windows.append(b)
             else:
                 self.vbox.Show(b, False)
-        for button in self.buttons[MAX_OPTIONS:]:
+        for button in self.buttons[self.maxOptions:]:
             key = button['key']
             self.windows[key].Show(key in bottom)
             if key in bottom:
@@ -375,8 +381,8 @@ class NarratedBoard(board.Board):
         jest ostatni z listy (np. START na ekranie powitalnym), odstep po
         prawej przy poprzednim zostawial pusty pas pod kursorem i klikniecie
         nie trafialo (2026-11-23, ekran powitalny u Radka)."""
-        shown = [button['key'] for button in self.buttons[MAX_OPTIONS:] if button['key'] in bottom]
-        for button in self.buttons[MAX_OPTIONS:]:
+        shown = [button['key'] for button in self.buttons[self.maxOptions:] if button['key'] in bottom]
+        for button in self.buttons[self.maxOptions:]:
             key = button['key']
             item = self.bottomSizer.GetItem(self.windows[key])
             if item is not None:

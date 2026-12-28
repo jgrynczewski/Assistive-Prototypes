@@ -34,6 +34,12 @@ def start():
     return _request('POST', '/v1/kompan/rozmowy')
 
 
+def letters_start():
+    """NAPISZ LIST: a session of the "listy" skill - the same screens and
+    /rozmowy/{id}/... calls; at the end status "koniec" (entry screen)."""
+    return _request('POST', '/v1/kompan/rozmowy', {'umiejetnosc': 'listy'})
+
+
 def poem_start(poem, goal=None):
     """Board "Wiersze": a conversation about a poem - poem "nowy" (NAPISZ
     WIERSZ) or the id of a saved one (POPRAW Z KOMPANEM); goal "wyslij" -

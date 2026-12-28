@@ -74,5 +74,9 @@
  {"id": "2026-12-27-gry-z-kompanem",
   "data": "2026-12-27",
   "tekst": "Nowe gry wymyślasz teraz razem z Kompanem: przycisk Stwórz grę otwiera Kompana. A gdy w rozmowie pojawi się coś ciekawego, Kompan sam zaproponuje: Zróbmy z tego grę.",
+  "wymaga": "kompan"},
+ {"id": "2026-12-28-kompan-napisz-list",
+  "data": "2026-12-28",
+  "tekst": "W Kompanie jest nowy przycisk Napisz list. Wystarczy wybrać, do kogo i w jakiej sprawie, a Kompan pomoże napisać list.",
   "wymaga": "kompan"}
 ]

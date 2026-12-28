@@ -21,7 +21,7 @@ Ekrany poczty robi serwer (status "poczta"), plansza pokazuje je jak pytanie;
 WRÓĆ - poziom wyzej; ODPOWIEDZ - serwer zaczyna rozmowe, plansza przechodzi
 do niej; "koniec" - ekran wejscia.
 
-Tak samo jak w rozmowie o grze (modules/kreator.py): AP nie czeka na AI, tylko
+AP nie czeka na AI, tylko
 mowi "Myślę..." i co sekunde pyta o stan; WRÓĆ nie pyta AI. Inaczej niz tam:
 rozmowa nie ma konca. ZAKOŃCZ znaczy "na razie wychodze", a rozmowa czeka na
 serwerze, takze po restarcie. Calosc jest zapisana w logu na serwerze
@@ -67,12 +67,14 @@ def error_text(error):
     return u'Wystąpił błąd Kompana.'
 
 
-def open_kompan(parent, begin=None):
+def open_kompan(parent, begin=None, back_on_end=False):
     """Kafelek KOMPAN: sprawdz serwer, pobierz nagrania przyciskow, pokaz
     plansze. parent.stoper jest zatrzymany przez wywolujacego.
     begin - from the "Wiersze" board (modules/wiersze.py): a call starting
     the conversation right away (e.g. kompan_client.poem_start), without the
-    entry screen; ZAKOŃCZ goes back to that board."""
+    entry screen; ZAKOŃCZ goes back to that board.
+    back_on_end - the session's end (status "koniec") goes back to that board
+    too, not to the entry screen (STWÓRZ GRĘ on the games board, #170)."""
 
     def load():
         health = kompan_client.health()
@@ -90,7 +92,7 @@ def open_kompan(parent, begin=None):
             say(u'Kompan nie jest jeszcze włączony.')
             resume(parent)
             return
-        KompanBoard(parent, health, begin).Show(True)
+        KompanBoard(parent, health, begin, back_on_end).Show(True)
         parent.Hide()
 
     def on_error(e):
@@ -125,9 +127,10 @@ class KompanBoard(gra.NarratedBoard):
 
     title = 'AP Kompan'
 
-    def __init__(self, parent, health, begin=None):
+    def __init__(self, parent, health, begin=None, back_on_end=False):
         global ACTIVE
         ACTIVE = True
+        self.backOnEnd = back_on_end
         self.latest = health.get('ostatnia')
         self.mailNews = health.get('poczta_ogloszenie')    # "Masz nową wiadomość..." albo None
         self.mailButton = health.get('poczta_przycisk')    # "Wiadomości (n)" albo None
@@ -378,6 +381,9 @@ class KompanBoard(gra.NarratedBoard):
         status = view['status']
         if status != MYSLI:
             self._stopThinking()
+        if status == KONIEC and self.backOnEnd:  # e.g. the game was handed off: the games board again
+            self.onExit()
+            return
         if status == KONIEC:  # koniec WIADOMOŚCI - ekran wejscia
             self.shown = None
             segments = [(u'', view['tekst'], view.get('path'), (view.get('audio') or {}).get('duration'))] \

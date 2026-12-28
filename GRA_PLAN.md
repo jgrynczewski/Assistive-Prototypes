@@ -69,7 +69,7 @@ Przed testami: `cd ~/ap-gra && git pull && docker compose up -d --build` (nagra 
 
 **Stan na koniec 2026-11-08: P1-P11 zaliczone, zostały P12 i P13.**
 
-Pliki: `modules/przygody.py` (plansza GRY PRZYGODOWE), `modules/kreator.py` (rozmowa z AI), `kreator_client.py` (usługa `ap-gra-kreator`, port 8767), `modules/gra.py` (wspólna część planszy gry i rozmowy - `NarratedBoard`), `modules/scenka.py` (`FramesScene` - animacja gier z kreatora), ikona `icons/new_games/gry_przygodowe.png`. Nagranie nazwy `sounds/gry_przygodowe.ogg` - zrobione na komputerze z AP, **do dodania do repo**. Kafelki i klatki gier z kreatora: `~/.ap-gra/gry/<id>/`.
+Pliki: `modules/przygody.py` (plansza GRY PRZYGODOWE), `kreator_client.py` (usługa `ap-gra-kreator`, port 8767: gry w trakcie tworzenia; rozmowa o pomyśle od ablelab-plany#170 w Kompanie - STWÓRZ GRĘ otwiera umiejętność Gry, stary ekran `modules/kreator.py` usunięty), `modules/gra.py` (wspólna część planszy gry i Kompana - `NarratedBoard`), `modules/scenka.py` (`FramesScene` - animacja gier z kreatora), ikona `icons/new_games/gry_przygodowe.png`. Nagranie nazwy `sounds/gry_przygodowe.ogg` - zrobione na komputerze z AP, **do dodania do repo**. Kafelki i klatki gier z kreatora: `~/.ap-gra/gry/<id>/`.
 
 Przed testami (komputer z AP):
 

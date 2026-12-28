@@ -2,12 +2,13 @@
 """Klient HTTP kreatora gier (repo ap-gra: usluga ap-gra-kreator, port 8767;
 docs/api.md -> "Kreator gier", docs/kreator-gier.md).
 
-Kazde zapytanie wraca od razu - AI pracuje w tle, a plansza rozmowy pyta
-co sekunde o stan (status "mysli" -> "pytanie" / "podsumowanie" / ...).
-Nagrania pytan pobiera gra_client.audio_file(audio, BASE_URL).
+Plansza GRY PRZYGODOWE pyta tu o gry w trakcie tworzenia i o nagrania
+komunikatow. Rozmowa o pomysle na gre jest od #170 w Kompanie (umiejetnosc
+Gry, kompan_client.skill_start('gry')); _request sluzy tez kompan_client.
+Nagrania pobiera gra_client.audio_file(audio, BASE_URL).
 
 Bledy: gra_client.GraError(kind) - 'offline' (kreator nie dziala),
-'state' (zapytanie nie pasuje do stanu rozmowy, HTTP 409), 'server'.
+'state' (zapytanie nie pasuje do stanu, HTTP 409), 'server'.
 """
 
 import json
@@ -58,27 +59,6 @@ def _request(method, path, body=None, base=BASE_URL):
 def health():
     """{"ok", "ai", "nagrania", "interface"} - ai: czy jest klucz API."""
     return _request('GET', '/v1/kreator/health')
-
-
-def start():
-    """Nowa rozmowa - stan (zwykle status "mysli")."""
-    return _request('POST', '/v1/kreator/rozmowy')
-
-
-def state(cid):
-    return _request('GET', '/v1/kreator/rozmowy/%s' % cid)
-
-
-def answer(cid, number):
-    return _request('POST', '/v1/kreator/rozmowy/%s/odpowiedz' % cid, {'opcja': number})
-
-
-def back(cid):
-    return _request('POST', '/v1/kreator/rozmowy/%s/wroc' % cid)
-
-
-def stop(cid):
-    return _request('POST', '/v1/kreator/rozmowy/%s/przerwij' % cid)
 
 
 def games():

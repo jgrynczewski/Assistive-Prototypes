@@ -112,6 +112,16 @@ class TestSend(unittest.TestCase):
         self.assertEqual([[(l["agent"], l["day"]) for l in p] for p in server.posts],
                          [[("user.creator", "2026-12-10")]])
 
+    def test_kompans_skills_from_the_same_file_apart(self):
+        # ablelab-plany #169, #170: the conversation, Listy, Wiersze and Gry in one liczniki.jsonl
+        self.add("user.kompan", line("user.kompan", "2026-12-10"), line("user.kompan.listy", "2026-12-10"),
+                 line("user.kompan.wiersze", "2026-12-10"), line("user.kompan.gry", "2026-12-10"))
+        server = self.run_with(Server())
+        self.assertEqual(sorted(p[0]["agent"] for p in server.posts),
+                         ["user.kompan", "user.kompan.gry", "user.kompan.listy", "user.kompan.wiersze"])
+        self.assertEqual(self.state(), {"user.kompan": "2026-12-10", "user.kompan.listy": "2026-12-10",
+                                        "user.kompan.wiersze": "2026-12-10", "user.kompan.gry": "2026-12-10"})
+
     def test_no_connection_keeps_the_days_for_the_next_run(self):
         self.add("user.kompan", line("user.kompan", "2026-12-10"))
         self.add("user.creator", line("user.creator", "2026-12-10"))
@@ -128,6 +138,15 @@ class TestSend(unittest.TestCase):
         server = self.run_with(Server(bad_days=("2026-12-10",)))
         self.assertEqual(len(server.posts), 4)    # the batch, then line by line
         self.assertEqual(self.state()["user.kompan"], "2026-12-11")
+
+    def test_an_agent_the_server_does_not_know_yet_waits(self):
+        self.add("user.kompan", line("user.kompan", "2026-12-09"), line("user.kompan", "2026-12-10"))
+        self.add("user.creator", line("user.creator", "2026-12-09"))
+        server = self.run_with(Server(statuses=[S.UNKNOWN_AGENT]))
+        self.assertNotIn("user.kompan", self.state())
+        self.assertEqual(self.state()["user.creator"], "2026-12-09")  # the other agents still go
+        server = self.run_with(Server())  # after the server's update
+        self.assertEqual(self.state()["user.kompan"], "2026-12-10")
 
     def test_long_backlog_goes_in_batches(self):
         self.add("user.kompan", *[line("user.kompan", "2026-%02d-%02d" % (m, d))

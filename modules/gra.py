@@ -16,7 +16,7 @@ Skanowanie - po przyciskach od gory (jak ekran przed filmem w Wicero),
 dopiero po przeczytaniu tekstu; po dwoch pustych przejsciach - uspienie.
 Opcje i przyciski czyta glos narratora (nie milena).
 
-NarratedBoard - wspolna czesc z plansza rozmowy z AI (modules/kreator.py):
+NarratedBoard - wspolna czesc z plansza Kompana (modules/kompan.py):
 uklad, czytanie tekstu w takt nagran, skanowanie glosem narratora,
 "Twój wybór:".
 

@@ -234,11 +234,21 @@ class KompanBoard(gra.NarratedBoard):
         width = self.winWidth - 4 * self.xBorder
         # The height from the screen, not from GetSize: the first screen is set
         # before the window is maximized (GetSize is still the small default)
-        row = (self.winHeight - (shown + 3) * self.xBorder) // (textShare + shown + 1)
+        row = (self._usableHeight() - (shown + 3) * self.xBorder) // (textShare + shown + 1)
         height = row - 2 * self.xBorder
         for option, b in zip(options, self.optionWindows):
             b.SetFont(self._fittingFont([option[1]], width, height if height > 0 else None))
             b.Refresh()
+
+    def _usableHeight(self):
+        """The height of the maximized window: the screen without panels and
+        the title bar (wx.DisplaySize is the whole screen)."""
+        try:
+            height = wx.GetClientDisplayRect().height
+            caption = wx.SystemSettings_GetMetric(wx.SYS_CAPTION_Y)
+        except Exception:  # an older wx: the whole screen less a safe margin
+            return self.winHeight - 80
+        return height - (caption if caption > 0 else 40)
 
     def _bottom(self, canGoBack):
         return (['WROC'] if canGoBack else []) + ['ZAKONCZ']

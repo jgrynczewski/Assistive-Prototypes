@@ -10,7 +10,7 @@ Uklad 3 x 5, skanowanie jak na innych planszach (wiersze -> przyciski):
     gra | gra | gra | gra | gra
     gra | gra | gra | DALEJ | POWRÓT
 Gry od najnowszej: tworzone teraz, gry z kreatora, na koncu wbudowane.
-STWÓRZ GRĘ - rozmowa z AI o nowej grze (modules/kreator.py) - tylko raz, po
+STWÓRZ GRĘ - pomysl na gre z Kompanem (umiejetnosc Gry, ap-gra #170) - tylko raz, po
 wszystkich grach na ostatniej stronie (decyzja 2026-11-21: na poczatku kazdej
 strony zachecal bardziej do tworzenia niz do grania). Gier na strone jest
 PER_PAGE; wiecej - DALEJ przechodzi na nastepna strone (z ostatniej na
@@ -33,7 +33,8 @@ from pygame import mixer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import gra_client
 import kreator_client
-from modules import board, gra, kreator
+import kompan_client
+from modules import board, gra, kompan
 from modules.board import say, resume
 
 _log = logging.getLogger('gra')
@@ -361,7 +362,9 @@ class AdventuresBoard(board.Board):
         slot = self.slots.get(key) or {}
         if key == 'NOWA':
             self.stoper.Stop()
-            kreator.open_kreator(self)
+            # Kompan thinks up the idea with the user; the creator makes the game, and the
+            # end of the session comes back here (Show -> refresh: the new game is being made)
+            kompan.open_kompan(self, lambda: kompan_client.skill_start('gry'), back_on_end=True)
         elif key == 'DALEJ':
             self.showPage(self.page + 1)
         elif key.startswith('GRA:'):

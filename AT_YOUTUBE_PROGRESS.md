@@ -177,7 +177,7 @@ Możliwe rozwiązania:
 - [ ] Dźwięki dla WYSZUKAJ i LOSOWE w youtube_menu (na razie używa youtube.ogg dla obu)
 
 ### Zgłoszone przez użytkownika (2026-11-01)
-- [x] **Odtwarzacz w tle** - zrobione i przetestowane 2026-11-01 (B1-B10 niżej); LOSOWE - B11-B12 do testu.
+- [x] **Odtwarzacz w tle** - zrobione i przetestowane 2026-11-01 (B1-B10 niżej); LOSOWE - B11-B12 przetestowane przez właściciela.
   - Decyzje użytkownika: przycisk **W TLE** na pasku odtwarzacza (za PRZEŚLIJ / ULUBIONE / USUŃ) - okno znika, film gra dalej, AP wraca do menu YOUTUBE; powrót: kafel **ODTWARZACZ** w menu YOUTUBE (na miejscu pustego; bez filmu w tle wygląda i działa jak PUSTE); zatrzymanie: EXIT w odtwarzaczu. Moduły, które grają / mówią, **pauzują film w tle i wznawiają po wyjściu**: Wicero, MUZYKA, RADIO, AUDIOBOOKI, TV. PISAK, SKOCZEK, ŁAPACZ i **Tajemnica zegara** - film gra dalej (gra: decyzja 2026-11-04 - użytkownik chce słuchać YouTube w trakcie gry; wcześniej gra pauzowała).
   - Ustalenia: jeden film w tle naraz (nowy odtwarzacz - WYSZUKAJ, ULUBIONE, LOSOWE, Wicero - zamyka ten z tła); muzyka / radio / audiobook grają dalej po wyjściu z modułu (smplayer) - wtedy film się nie wznawia, wraca grając dopiero przez ODTWARZACZ. **W drugą stronę (z testu B5):** film YouTube, który zaczyna grać (nowy, LOSOWE, Wicero, powrót przez ODTWARZACZ), zamyka smplayer (`background.stopMusic`) - gra to, co wybrane ostatnio, nic się nie nakłada.
   - Kod: `modules/background.py` (jeden odtwarzacz, `pause` / `resume` / `guard` / `stopMusic` / `returnTo`; domieszka `BackgroundPlayer` - `_toBackground`, `returnFromBackground`, `closeBackground` - wspólna dla `youtube2.PlayerFrame` i `at_youtube.youtube`; okno odtwarzacza należy do głównego menu AP (`topWindow`), więc zamknięcie menu YouTube / galerii / Wicero go nie zamyka), `nowe.py` (kafel ODTWARZACZ), `youtube_menu.py` (kafel ODTWARZACZ, `Show` → `refreshPlayerTile`), `ap.py` (`background.guard` dla muzyki, radia, audiobooków, TV), `wicero.py` / `gra.py` (pause / resume). Ikony: `icons/pilots/minitubePilot/14_background.png`, `icons/modules/youtube_odtwarzacz.png`.
@@ -195,8 +195,8 @@ Możliwe rozwiązania:
     - [x] **B9** NOWE → ODTWARZACZ - film z Wicero wraca z obrazem, przyciski aktywne; EXIT → NOWE, kafel pusty. Też: film z YouTube w tle → NOWE → ODTWARZACZ - wraca film z YouTube.
     - [x] **B10** Film z Wicero w tle do końca (krótki film) - po końcu cisza, nic nie wyskakuje; w aplikacji Wicero u nadawcy film „obejrzany”.
   - **LOSOWE** (`at_youtube.py`, 2026-11-01): **PRZEŚLIJ i W TLE** jak w pozostałych odtwarzaczach - pasek `NASTĘPNY ULUBIONE PRZEŚLIJ W_TLE PLAY_PAUSE CISZEJ GŁOŚNIEJ POPRZEDNI EXIT` (PRZEŚLIJ tylko z plikiem `.wicero_token`). LOSOWE nie pauzuje już filmu w tle - zastępuje go (jeden naraz).
-    - [ ] **B11** YOUTUBE → LOSOWE → na pasku PRZEŚLIJ i W TLE za ULUBIONE; PRZEŚLIJ → Test Anna → „Film przesłany: Test Anna.”, film gra dalej.
-    - [ ] **B12** LOSOWE → W TLE → menu YOUTUBE, film słychać; ODTWARZACZ (w YOUTUBE albo NOWE) → wraca z obrazem, przyciski aktywne; po NASTĘPNY lecą kolejne losowe filmy; EXIT → kafel pusty. Film z WYSZUKAJ w tle → LOSOWE → tamten milknie.
+    - [x] **B11** YOUTUBE → LOSOWE → na pasku PRZEŚLIJ i W TLE za ULUBIONE; PRZEŚLIJ → Test Anna → „Film przesłany: Test Anna.”, film gra dalej.
+    - [x] **B12** LOSOWE → W TLE → menu YOUTUBE, film słychać; ODTWARZACZ (w YOUTUBE albo NOWE) → wraca z obrazem, przyciski aktywne; po NASTĘPNY lecą kolejne losowe filmy; EXIT → kafel pusty. Film z WYSZUKAJ w tle → LOSOWE → tamten milknie.
 - [x] **PRZEŚLIJ w LOSOWE** - zrobione 2026-11-01 razem z W TLE (wyżej, B11).
 
 ### at_youtube2.py - integracja do AP

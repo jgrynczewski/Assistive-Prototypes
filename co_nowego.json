@@ -70,5 +70,9 @@
  {"id": "2026-12-27-kompan-jeszcze-chwila",
   "data": "2026-12-27",
   "tekst": "Gdy Kompan dłużej się zastanawia, co jakiś czas mówi: Jeszcze chwila. Wiesz wtedy, że dalej pracuje nad odpowiedzią.",
+  "wymaga": "kompan"},
+ {"id": "2026-12-27-gry-z-kompanem",
+  "data": "2026-12-27",
+  "tekst": "Nowe gry wymyślasz teraz razem z Kompanem: przycisk Stwórz grę otwiera Kompana. A gdy w rozmowie pojawi się coś ciekawego, Kompan sam zaproponuje: Zróbmy z tego grę.",
   "wymaga": "kompan"}
 ]

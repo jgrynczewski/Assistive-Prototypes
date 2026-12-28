@@ -46,9 +46,5 @@
   "wymaga": "kompan"},
  {"id": "2026-12-26-dluzsza-przerwa-skanowania",
   "data": "2026-12-26",
-  "tekst": "Kompan i gry czekają teraz dłużej po przeczytaniu przycisku. Jest więcej czasu na naciśnięcie."},
- {"id": "2026-12-28-kompan-napisz-list",
-  "data": "2026-12-28",
-  "tekst": "W Kompanie jest nowy przycisk Napisz list. Wystarczy wybrać, do kogo i w jakiej sprawie, a Kompan pomoże napisać list.",
-  "wymaga": "kompan"}
+  "tekst": "Kompan i gry czekają teraz dłużej po przeczytaniu przycisku. Jest więcej czasu na naciśnięcie."}
 ]

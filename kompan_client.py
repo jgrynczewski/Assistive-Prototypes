@@ -50,6 +50,12 @@ def poem_start(poem, goal=None):
     return _request('POST', '/v1/kompan/rozmowy', body)
 
 
+def skill_start(name):
+    """A skill started from its own tile: "gry" - STWÓRZ GRĘ on the games
+    board (ap-gra #170). Status "przekaz" when no game can be made now."""
+    return _request('POST', '/v1/kompan/rozmowy', {'umiejetnosc': name})
+
+
 def state(cid):
     return _request('GET', '/v1/kompan/rozmowy/%s' % cid)
 

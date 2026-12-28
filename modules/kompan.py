@@ -228,15 +228,15 @@ class KompanBoard(gra.NarratedBoard):
         self.optionLabels = [option[1] for option in options[:len(self.optionWindows)]]
         self.shownOptions = len(self.optionLabels)
         self._setTextShare(self.text.text)
+        self._fitOptions()  # fonts before the layout: a button's minimum height is from its font
         gra.NarratedBoard.setButtons(self, options, bottom)
-        self._fitOptions()
 
     def setSegments(self, segments):
         # The text decides how much of the screen it needs (more than 4 answers):
         # set before the text, so it is fitted once at the right size
         if self._setTextShare(u''.join(before + text for before, text, path, duration in segments)):
-            self.Layout()
             self._fitOptions()
+            self.Layout()
         gra.NarratedBoard.setSegments(self, segments)
 
     def _setTextShare(self, text):
@@ -250,7 +250,8 @@ class KompanBoard(gra.NarratedBoard):
         if shown > 4:
             rows = shown + 1
             height = self._usableHeight() - (shown + 3) * self.xBorder
-            need = self._textHeight(text) + 2 * self.text.margin
+            # Half a line spare: sizer rounding must not make the text smaller
+            need = self._textHeight(text) + 2 * self.text.margin + self.text.baseSize
             share = -(-rows * need // max(1, height - need))
             share = max(2, min(share, (6 * rows + 4) // 5))
         if share == getattr(self, 'textShare', None):
@@ -263,13 +264,13 @@ class KompanBoard(gra.NarratedBoard):
         """The height of the text at its full size in the text panel (as TextPanel._fit)."""
         dc = wx.ScreenDC()
         dc.SetFont(self.text._font(self.text.baseSize))
-        width = self.winWidth - 2 * self.xBorder - 2 * self.text.margin
+        width = self._usableWidth() - 2 * self.xBorder - 2 * self.text.margin
         lineHeight = int(dc.GetTextExtent(u'ĄŻgj')[1] * 1.1)
         return int(self.text._height(gra.wrap(dc, text, width), lineHeight))
 
     def _fitOptions(self):
         shown = getattr(self, 'shownOptions', 0)
-        width = self.winWidth - 4 * self.xBorder
+        width = self._usableWidth() - 4 * self.xBorder
         # The height from the screen, not from GetSize: the first screen is set
         # before the window is maximized (GetSize is still the small default)
         row = (self._usableHeight() - (shown + 3) * self.xBorder) // (self.textShare + shown + 1)
@@ -277,6 +278,13 @@ class KompanBoard(gra.NarratedBoard):
         for label, b in zip(self.optionLabels, self.optionWindows):
             b.SetFont(self._fittingFont([label], width, height if height > 0 else None))
             b.Refresh()
+
+    def _usableWidth(self):
+        """The width of the maximized window (a side dock makes it narrower)."""
+        try:
+            return wx.GetClientDisplayRect().width
+        except Exception:
+            return self.winWidth
 
     def _usableHeight(self):
         """The height of the maximized window: the screen without panels and

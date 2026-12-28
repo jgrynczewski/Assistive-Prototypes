@@ -6,8 +6,9 @@ ap-gra-kompan, docs/kompan.md). Wejscie: kafelek KOMPAN na planszy NOWE.
 Ekran jak w grze (gra.NarratedBoard): u gory wypowiedz czytana glosem
 narratora, pod nia 2-4 odpowiedzi od AI, na dole Blisko, Inne propozycje, Zmień
 temat, WRÓĆ, ZAKOŃCZ. Pierwsze wejscie - od razu nowa rozmowa; potem najpierw
-WRÓĆ DO ROZMOWY (z tematem), NOWA ROZMOWA albo CO O MNIE WIESZ (wpisy, ktore
-Kompan zapamietal, po jednym: Dalej, To nieprawda, usuń, Wystarczy).
+WRÓĆ DO ROZMOWY (z tematem), NOWA ROZMOWA, NAPISZ LIST (umiejetnosc Listy,
+ten sam ekran) albo CO O MNIE WIESZ (wpisy, ktore Kompan zapamietal, po
+jednym: Dalej, To nieprawda, usuń, Wystarczy).
 
 Od czasu do czasu, w przerwie w rozmowie, serwer pokazuje przeglad nowych
 wpisow (status "przeglad"): ekran jak pytanie, ale bez stalych odpowiedzi i
@@ -42,6 +43,9 @@ _log = logging.getLogger('gra')
 POLL = 1000            # [ms] co ile pytac o stan, gdy AI mysli
 MAX_POLL_ERRORS = 10   # tyle nieudanych pytan pod rzad - Kompan przestal dzialac
 MIN_FONT = 8
+# Answers from the AI stay 2-4 (the server's rule); more places only for fixed
+# lists: "Jaka to sprawa?" in Listy (7 topics) and the entry screen (5 buttons)
+MAX_OPTIONS = 7
 
 # Stany rozmowy (kompan/rozmowa.py w ap-gra)
 MYSLI, PYTANIE, BLAD, LIMIT, PRZEGLAD, PRZEKAZ = 'mysli', 'pytanie', 'blad', 'limit', 'przeglad', 'przekaz'
@@ -119,6 +123,7 @@ def paragraphs(segments):
 class KompanBoard(gra.NarratedBoard):
 
     title = 'AP Kompan'
+    maxOptions = MAX_OPTIONS
 
     def __init__(self, parent, health, begin=None):
         global ACTIVE
@@ -144,6 +149,7 @@ class KompanBoard(gra.NarratedBoard):
                                     ('ZMIEN', 'zmien_temat'), ('WROC', 'wroc'),
                                     ('ZAKONCZ', 'zakoncz'), ('KOMPAN', 'kompan'),
                                     ('DO_ROZMOWY', 'wroc_do_rozmowy'), ('NOWA', 'nowa_rozmowa'),
+                                    ('LISTY', 'napisz_list'),
                                     ('WYBRALES', 'wybrales'), ('MYSLE', 'mysle'),
                                     ('BLAD', 'blad'), ('LIMIT', 'limit'),
                                     ('BRAK_INTERNETU', 'brak_internetu'), ('BRAK_SRODKOW', 'brak_srodkow'),
@@ -189,15 +195,18 @@ class KompanBoard(gra.NarratedBoard):
                 {'key': 'ZAKONCZ', 'text': u'ZAKOŃCZ'}]
 
     #-------------------------------------------------------------------------
-    def _fittingFont(self, texts, width):
+    def _fittingFont(self, texts, width, height=None):
         """Najwieksza czcionka (do tej z gry), w ktorej wszystkie napisy maja
-        najwyzej width pikseli: przycisk sam napisu nie zawinie."""
+        najwyzej width pikseli: przycisk sam napisu nie zawinie.
+        height - also at most this tall (more than 4 answers: lower buttons)."""
         dc = wx.ScreenDC()
         size = self.tableFontSize * 2 / 3
         while True:
             font = wx.Font(size, wx.SWISS, wx.NORMAL, wx.BOLD)
             dc.SetFont(font)
-            if size <= MIN_FONT or max(dc.GetTextExtent(text)[0] for text in texts) <= width:
+            extents = [dc.GetTextExtent(text) for text in texts]
+            if size <= MIN_FONT or (max(w for w, h in extents) <= width and
+                                    (not height or max(h for w, h in extents) <= height)):
                 return font
             size -= 1
 
@@ -205,7 +214,9 @@ class KompanBoard(gra.NarratedBoard):
         gra.NarratedBoard.setButtons(self, options, bottom)
         width = self.winWidth - 4 * self.xBorder
         for option, b in zip(options, self.optionWindows):
-            b.SetFont(self._fittingFont([option[1]], width))
+            # The height is known after Layout (in setButtons above); 0 = not laid out yet
+            height = b.GetSize()[1] - 2 * self.xBorder
+            b.SetFont(self._fittingFont([option[1]], width, height if height > 0 else None))
             b.Refresh()
 
     def _bottom(self, canGoBack):
@@ -234,6 +245,7 @@ class KompanBoard(gra.NarratedBoard):
         if self.latest:
             options.append(self._item('DO_ROZMOWY', self.latest))
         options += [self._interfaceOption('NOWA', u'Nowa rozmowa'),
+                    self._interfaceOption('LISTY', u'Napisz list'),
                     self._interfaceOption('CO_WIESZ', u'Co o mnie wiesz')]
         if self.mailButton:
             options.append(self._item('WIADOMOSCI', self.mailButton))
@@ -453,6 +465,8 @@ class KompanBoard(gra.NarratedBoard):
             self._confirm(key, lambda: self.request(lambda: kompan_client.come_back(latest)))
         elif key == 'NOWA':
             self._confirm(key, lambda: self.request(kompan_client.start))
+        elif key == 'LISTY':
+            self._confirm(key, lambda: self.request(kompan_client.letters_start))
         elif key == 'CO_WIESZ':
             self._confirm(key, lambda: self.notesRequest(kompan_client.notes, 0))
         elif key == 'PRZECZYTAJ':

@@ -78,5 +78,9 @@
  {"id": "2026-12-28-kompan-napisz-list",
   "data": "2026-12-28",
   "tekst": "W Kompanie jest nowy przycisk Napisz list. Wystarczy wybrać, do kogo i w jakiej sprawie, a Kompan pomoże napisać list.",
+  "wymaga": "kompan"},
+ {"id": "2026-12-29-kompan-co-robimy",
+  "data": "2026-12-29",
+  "tekst": "Kompan pyta teraz na początku: co robimy? Rozmowa, wiadomości, wiersze i gry są w jednym miejscu.",
   "wymaga": "kompan"}
 ]

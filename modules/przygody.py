@@ -117,8 +117,9 @@ def load_tiles():
     return {'tiles': tiles, 'interface': interface, 'creator': creator}
 
 
-def open_przygody(parent):
-    """Wejscie z planszy gier. parent.stoper jest zatrzymany przez wywolujacego."""
+def open_przygody(parent, failed=None):
+    """Wejscie z planszy gier. parent.stoper jest zatrzymany przez wywolujacego.
+    failed() - called when the board could not be loaded (parent stays)."""
 
     def on_success(data):
         AdventuresBoard(parent, data).Show(True)
@@ -126,6 +127,8 @@ def open_przygody(parent):
 
     def on_error(e):
         say(gra.error_text(e))
+        if failed:
+            failed()
         resume(parent)
 
     gra.run_in_thread(load_tiles, on_success, on_error)

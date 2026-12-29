@@ -388,8 +388,12 @@ class KompanBoard(gra.NarratedBoard):
         """WIERSZE / GRY: the board of that tile over this one; its exit shows
         this one again (Show), with the skills screen."""
         self.stopReading()
-        self.opening = True  # Kompan is hidden (Show(False)) only when that board loaded
-        opener(self)
+        # Presses wait until that board is shown (Kompan hidden: Show(False)) or failed to load
+        self.opening = self.busy = True
+        opener(self, failed=self._openFailed)
+
+    def _openFailed(self):
+        self.opening = self.busy = False
 
     def Hide(self):
         # wx's Hide does not go through the Show below
@@ -400,7 +404,7 @@ class KompanBoard(gra.NarratedBoard):
         if not show and self.opening:
             # The board of poems or games is shown: not in Kompan while it is open,
             # so new mail is announced there as everywhere else
-            self.opening, self.away = False, True
+            self.opening, self.busy, self.away = False, False, True
             ACTIVE = self.wasActive
         result = gra.NarratedBoard.Show(self, show)
         if show and self.away:
@@ -536,8 +540,9 @@ class KompanBoard(gra.NarratedBoard):
             self.cid = view['id']
         canGoBack = view['mozna_wrocic']
         if self.inMailbox and self.home == SKILLS:
-            # Where the server has no way back (the people, the queue of new ones):
-            # WRÓĆ to the skills screen, the screen before WIADOMOŚCI
+            # Where the server has no way back - only the people and the queue of
+            # new ones (skrzynka.can_go_back in ap-gra): WRÓĆ to the skills
+            # screen, the screen before WIADOMOŚCI
             canGoBack = True
         if status == MYSLI:
             if self.thinkingSince is None:
@@ -651,7 +656,6 @@ class KompanBoard(gra.NarratedBoard):
     def onSelect(self, key):
         if self.busy:
             return
-        self.opening = False  # a press here: the board of poems or games did not open
         cid = self.cid
         if key == 'ZAKONCZ':
             self.poller.Stop()
@@ -689,10 +693,11 @@ class KompanBoard(gra.NarratedBoard):
             self._confirm(key, lambda: self.request(lambda: kompan_client.mailbox_start(mode)))
         elif key == 'WROC' and self.inMailbox and not self.mailCanGoBack:
             # The server has no way back: the skills screen (home); its mailbox
-            # stays as it is, the next WIADOMOŚCI starts it anew
+            # stays as it is, the next WIADOMOŚCI starts it anew. The server not
+            # answering keeps Kompan open (only WRÓĆ was pressed)
             self.shown = None
             self.inMailbox = False
-            self.refresh()
+            self.refresh(stayOnError=True)
         elif key == 'WROC' and self.inMailbox:
             self.shown = None
             self.request(kompan_client.mailbox_back)

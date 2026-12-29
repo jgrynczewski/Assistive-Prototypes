@@ -467,7 +467,7 @@ class KompanBoard(gra.NarratedBoard):
             self.busy = False
             if self:
                 if stayOnError:
-                    self.showSkills()
+                    self.showSkills(segments)
                 else:
                     board.say_then(error_text(e), self.onExit)
 
@@ -531,7 +531,8 @@ class KompanBoard(gra.NarratedBoard):
             self.shown = None
             segments = [(u'', view['tekst'], view.get('path'), (view.get('audio') or {}).get('duration'))] \
                 if view.get('tekst') else None
-            self.refresh(segments)
+            # Back to the skills screen needs no network: the server not answering keeps Kompan open
+            self.refresh(segments, stayOnError=self.home == SKILLS)
             return
         self.inMailbox = status == POCZTA
         if self.inMailbox:

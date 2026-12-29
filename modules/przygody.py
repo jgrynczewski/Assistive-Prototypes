@@ -122,7 +122,12 @@ def open_przygody(parent, failed=None):
     failed() - called when the board could not be loaded (parent stays)."""
 
     def on_success(data):
-        AdventuresBoard(parent, data).Show(True)
+        try:
+            AdventuresBoard(parent, data).Show(True)
+        except Exception:
+            if failed:  # the caller must not wait for a board that never comes
+                failed()
+            raise
         parent.Hide()
 
     def on_error(e):

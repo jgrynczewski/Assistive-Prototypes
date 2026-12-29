@@ -50,7 +50,12 @@ def open_wiersze(parent, failed=None):
 
     def on_success(result):
         health, items = result
-        PoemsBoard(parent, health, items).Show(True)
+        try:
+            PoemsBoard(parent, health, items).Show(True)
+        except Exception:
+            if failed:  # the caller must not wait for a board that never comes
+                failed()
+            raise
         parent.Hide()
 
     def on_error(e):

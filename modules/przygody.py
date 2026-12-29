@@ -117,6 +117,10 @@ def load_tiles():
     return {'tiles': tiles, 'interface': interface, 'creator': creator}
 
 
+class _BuildError(Exception):
+    kind = 'build'  # error_text: not "offline" - the general error text
+
+
 def open_przygody(parent, failed=None):
     """Wejscie z planszy gier. parent.stoper jest zatrzymany przez wywolujacego.
     failed() - called when the board could not be loaded (parent stays)."""
@@ -125,8 +129,11 @@ def open_przygody(parent, failed=None):
         try:
             AdventuresBoard(parent, data).Show(True)
         except Exception:
-            if failed:  # the caller must not wait for a board that never comes
+            # As when loading failed: the parent goes on (the error is still logged)
+            say(gra.error_text(_BuildError()))
+            if failed:
                 failed()
+            resume(parent)
             raise
         parent.Hide()
 

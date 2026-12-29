@@ -44,6 +44,10 @@ def load():
     return health, kompan_client.poems()
 
 
+class _BuildError(Exception):
+    kind = 'build'  # error_text: not "offline" - the general error text
+
+
 def open_wiersze(parent, failed=None):
     """The tile on the NOWE board. parent.stoper is stopped by the caller.
     failed() - called when the board could not be loaded (parent stays)."""
@@ -53,8 +57,11 @@ def open_wiersze(parent, failed=None):
         try:
             PoemsBoard(parent, health, items).Show(True)
         except Exception:
-            if failed:  # the caller must not wait for a board that never comes
+            # As when loading failed: the parent goes on (the error is still logged)
+            say(kompan.error_text(_BuildError()))
+            if failed:
                 failed()
+            resume(parent)
             raise
         parent.Hide()
 

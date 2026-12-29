@@ -617,7 +617,7 @@ class KompanBoard(gra.NarratedBoard):
                 return
             if e.kind == 'state' and self.inMailbox:  # skrzynka zamknieta (np. restart serwera)
                 self.shown = None
-                self.refresh()
+                self.refresh(stayOnError=self.home == SKILLS)
             elif e.kind == 'state' and self.cid:  # zapytanie nie pasowalo do stanu - pokaz aktualny
                 self.shown = None
                 self.request(lambda: kompan_client.state(self.cid))

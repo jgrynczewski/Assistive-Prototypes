@@ -41,14 +41,30 @@ def _date(text):
     return datetime.datetime.strptime(text, '%Y-%m-%d').date()
 
 
+def _valid_date(text):
+    """Is it a real RRRR-MM-DD date (2026-11-31 is not)? Only the full form:
+    the entries are sorted by this text, so 2026-12-1 would sort wrong."""
+    try:
+        return _date(text).isoformat() == text
+    except (TypeError, ValueError):
+        return False
+
+
 def _local_entries(path):
-    """Nowosci tego komputera; brak pliku albo blad - pusta lista."""
+    """Nowosci tego komputera; brak pliku albo blad - pusta lista.
+    An entry with a wrong date is skipped (with a log line), so it cannot
+    hide the other news."""
     if not path or not os.path.exists(path):
         return []
     try:
         with io.open(path, encoding='utf-8') as f:
             entries = json.load(f)
-        return [e for e in entries if e.get('id') and e.get('data') and e.get('tekst')]
+        entries = [e for e in entries if e.get('id') and e.get('data') and e.get('tekst')]
+        for e in entries:
+            if not _valid_date(e['data']):
+                _log.error('co nowego - plik lokalny %s: wrong date %r in %r, skipped',
+                           path, e['data'], e['id'])
+        return [e for e in entries if _valid_date(e['data'])]
     except Exception as e:
         _log.error('co nowego - plik lokalny %s: %r', path, e)
         return []

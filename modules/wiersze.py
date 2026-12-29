@@ -44,8 +44,9 @@ def load():
     return health, kompan_client.poems()
 
 
-def open_wiersze(parent):
-    """The tile on the NOWE board. parent.stoper is stopped by the caller."""
+def open_wiersze(parent, failed=None):
+    """The tile on the NOWE board. parent.stoper is stopped by the caller.
+    failed() - called when the board could not be loaded (parent stays)."""
 
     def on_success(result):
         health, items = result
@@ -54,6 +55,8 @@ def open_wiersze(parent):
 
     def on_error(e):
         say(kompan.error_text(e))
+        if failed:
+            failed()
         resume(parent)
 
     gra.run_in_thread(load, on_success, on_error)

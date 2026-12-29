@@ -5,10 +5,15 @@ ap-gra-kompan, docs/kompan.md). Wejscie: kafelek KOMPAN na planszy NOWE.
 
 Ekran jak w grze (gra.NarratedBoard): u gory wypowiedz czytana glosem
 narratora, pod nia 2-4 odpowiedzi od AI, na dole Blisko, Inne propozycje, Zmień
-temat, WRÓĆ, ZAKOŃCZ. Pierwsze wejscie - od razu nowa rozmowa; potem najpierw
-WRÓĆ DO ROZMOWY (z tematem), NOWA ROZMOWA, NAPISZ LIST (umiejetnosc Listy,
-ten sam ekran) albo CO O MNIE WIESZ (wpisy, ktore Kompan zapamietal, po
-jednym: Dalej, To nieprawda, usuń, Wystarczy).
+temat, WRÓĆ, ZAKOŃCZ.
+
+The skills screen first (ablelab-plany #175): "Co robimy?" - ROZMOWA, WIADOMOŚCI,
+WIERSZE, GRY. ROZMOWA is the entry screen: WRÓĆ DO ROZMOWY (z tematem), NOWA
+ROZMOWA, NAPISZ LIST (umiejetnosc Listy, ten sam ekran) albo CO O MNIE WIESZ
+(wpisy, ktore Kompan zapamietal, po jednym: Dalej, To nieprawda, usuń,
+Wystarczy). WIERSZE and GRY open the boards of the tiles Wiersze and Gry
+przygodowe; leaving them comes back to the skills screen. WRÓĆ on the entry
+screen and on the first screen of WIADOMOŚCI goes back to the skills screen.
 
 Od czasu do czasu, w przerwie w rozmowie, serwer pokazuje przeglad nowych
 wpisow (status "przeglad"): ekran jak pytanie, ale bez stalych odpowiedzi i
@@ -20,7 +25,7 @@ WIADOMOŚCI (korespondencja, etap 5): przy wejsciu "Masz nową wiadomość. Pisz
 Mama." - PRZECZYTAJ / PÓŹNIEJ; na ekranie wejscia przycisk WIADOMOŚCI (n).
 Ekrany poczty robi serwer (status "poczta"), plansza pokazuje je jak pytanie;
 WRÓĆ - poziom wyzej; ODPOWIEDZ - serwer zaczyna rozmowe, plansza przechodzi
-do niej; "koniec" - ekran wejscia.
+do niej; "koniec" - the screen it was opened from (skills or entry).
 
 AP nie czeka na AI, tylko
 mowi "Myślę..." i co sekunde pyta o stan; WRÓĆ nie pyta AI. Inaczej niz tam:
@@ -63,6 +68,9 @@ ACTIVE = False
 
 # Stale odpowiedzi w dolnym rzedzie, w kolejnosci z serwera (pole "stale")
 FIXED = ['BLISKO', 'INNE', 'ZMIEN']
+
+# The screen the end of WIADOMOŚCI or of a letter goes back to (KompanBoard.home)
+SKILLS, ENTRY = 'skills', 'entry'
 
 
 def error_text(error):
@@ -134,6 +142,8 @@ class KompanBoard(gra.NarratedBoard):
 
     def __init__(self, parent, health, begin=None, back_on_end=False):
         global ACTIVE
+        # Kompan opened from a board opened in Kompan (WIERSZE): the outer one is still open
+        self.wasActive = ACTIVE
         ACTIVE = True
         self.backOnEnd = back_on_end
         self.latest = health.get('ostatnia')
@@ -152,6 +162,12 @@ class KompanBoard(gra.NarratedBoard):
         self.polling = False
         self.pollErrors = 0
         self.thinkingSince = None  # time.time() when "Myślę..." was shown; None - the AI is not thinking
+        # The skills screen only at the entry from the tile (not with begin: from the boards of poems or games)
+        self.withSkills = begin is None
+        self.home = SKILLS if self.withSkills else ENTRY  # where the end of WIADOMOŚCI goes back to
+        self.screen = None       # SKILLS / ENTRY while one of them is shown (WRÓĆ on the entry screen)
+        self.mailCanGoBack = False  # WIADOMOŚCI: the server's WRÓĆ (one level up)
+        self.away = False        # the board of poems or games opened from the skills screen
 
         gra.NarratedBoard.__init__(self, parent, health.get('interface', {}),
                                    [('BLISKO', 'blisko'), ('INNE', 'inne_propozycje'),
@@ -168,7 +184,9 @@ class KompanBoard(gra.NarratedBoard):
                                     ('KONIEC_NOTATEK', 'koniec_notatek'),
                                     ('BRAK_NOTATEK', 'brak_notatek'), ('USUNALEM', 'usunalem'),
                                     ('PRZECZYTAJ', 'przeczytaj'), ('POZNIEJ', 'pozniej'),
-                                    ('JESZCZE_CHWILA', 'jeszcze_chwila')])
+                                    ('JESZCZE_CHWILA', 'jeszcze_chwila'),
+                                    ('UMIEJETNOSCI', 'umiejetnosci'), ('ROZMOWA', 'rozmowa'),
+                                    ('WIERSZE', 'wiersze'), ('GRY', 'gry')])
         # Older server (no "Jeszcze chwila..." recording) - milena says it
         self.speech['JESZCZE_CHWILA'] = self.speech.get('JESZCZE_CHWILA') or u'Jeszcze chwila...'
         self.poller = wx.Timer(self)
@@ -188,18 +206,11 @@ class KompanBoard(gra.NarratedBoard):
             self.request(begin)
         elif self.mailNews:
             self.showMailNews()
-        elif self.latest:
-            self.showEntry()
-        elif self.testVersion:
-            # Najpierw cale oznaczenie wersji testowej, dopiero potem rozmowa ("Myślę...")
-            self.setButtons([], ['ZAKONCZ'])
-            self.setSegments([self._line('KOMPAN', u'Kompan, wersja testowa')])
-            self.startReading()
-            wait = self.voiceDurations.get('KOMPAN') or len(self.speech.get('KOMPAN') or u'') / gra.CHARS_PER_SECOND
-            wx.CallLater(int(wait * 1000) + 500, lambda: self and self.request(kompan_client.start))
+        elif self.testVersion:  # oznaczenie wersji testowej przed pytaniem
+            self.showSkills([self._line('KOMPAN', u'Kompan, wersja testowa'),
+                             self._line('UMIEJETNOSCI', u'Co robimy?')])
         else:
-            self.setButtons([], ['ZAKONCZ'])
-            self.request(kompan_client.start)
+            self.showSkills()
 
     def bottomButtons(self):
         return [{'key': 'BLISKO', 'text': u'Blisko'},
@@ -358,10 +369,40 @@ class KompanBoard(gra.NarratedBoard):
         return (key, item['text'] if 'text' in item else item['etykieta'], item.get('path'),
                 (item.get('audio') or {}).get('duration'))
 
+    def showSkills(self, segments=None):
+        """The skills screen: ROZMOWA, WIADOMOŚCI (when there is mail), WIERSZE,
+        GRY. segments - instead of "Co robimy?" (e.g. after WIADOMOŚCI)."""
+        self.inMailbox = False
+        self.home = self.screen = SKILLS
+        options = [self._interfaceOption('ROZMOWA', u'Rozmowa')]
+        if self.mailButton:
+            options.append(self._item('WIADOMOSCI', self.mailButton))
+        options += [self._interfaceOption('WIERSZE', u'Wiersze'),
+                    self._interfaceOption('GRY', u'Gry')]
+        self.setButtons(options, ['ZAKONCZ'])
+        self.setSegments(paragraphs(segments or [self._line('UMIEJETNOSCI', u'Co robimy?')]))
+        self.startReading()
+
+    def openBoard(self, opener):
+        """WIERSZE / GRY: the board of that tile over this one; its exit shows
+        this one again (Show), with the skills screen."""
+        self.stopReading()
+        self.away = True
+        opener(self)
+
+    def Show(self, show=True):
+        result = gra.NarratedBoard.Show(self, show)
+        if show and self.away:
+            # Back from the board of poems or games: after its onExit (which restarts scanning here)
+            self.away = False
+            wx.CallAfter(lambda: self and self.refresh())
+        return result
+
     def showEntry(self, segments=None):
         """Ekran wejscia. segments - tekst zamiast "Kompan" (np. po przejrzeniu
         wpisow albo wiadomosci)."""
         self.inMailbox = False
+        self.home = self.screen = ENTRY
         options = []
         if self.latest:
             options.append(self._item('DO_ROZMOWY', self.latest))
@@ -370,12 +411,13 @@ class KompanBoard(gra.NarratedBoard):
                     self._interfaceOption('CO_WIESZ', u'Co o mnie wiesz')]
         if self.mailButton:
             options.append(self._item('WIADOMOSCI', self.mailButton))
-        self.setButtons(options, ['ZAKONCZ'])
+        self.setButtons(options, (['WROC'] if self.withSkills else []) + ['ZAKONCZ'])
         self.setSegments(paragraphs(segments or [self._line('KOMPAN', u'Kompan')]))
         self.startReading()
 
     def showMailNews(self):
         """Przy wejsciu: "Masz nową wiadomość. Pisze Mama." - PRZECZYTAJ / PÓŹNIEJ."""
+        self.screen = None
         self.setButtons([self._interfaceOption('PRZECZYTAJ', u'Przeczytaj'),
                          self._interfaceOption('POZNIEJ', u'Później')], ['ZAKONCZ'])
         segments = [self._item(u'', self.mailNews)]
@@ -384,8 +426,9 @@ class KompanBoard(gra.NarratedBoard):
         self.setSegments(segments)
         self.startReading()
 
-    def refreshEntry(self, segments=None):
-        """Po WIADOMOŚCIACH: liczby i ostatnia rozmowa mogly sie zmienic."""
+    def refresh(self, segments=None):
+        """Po WIADOMOŚCIACH: liczby i ostatnia rozmowa mogly sie zmienic. Then
+        the screen they were opened from (home): skills or entry."""
         def load():
             health = kompan_client.health()
             for key in ('ostatnia', 'poczta_przycisk'):
@@ -400,7 +443,7 @@ class KompanBoard(gra.NarratedBoard):
                 self.latest = health.get('ostatnia')
                 self.mailButton = health.get('poczta_przycisk')
                 self.mailWaiting = health.get('poczta_czeka', 0)
-                self.showEntry(segments)
+                (self.showSkills if self.home == SKILLS else self.showEntry)(segments)
 
         def on_error(e):
             self.busy = False
@@ -408,6 +451,7 @@ class KompanBoard(gra.NarratedBoard):
                 board.say_then(error_text(e), self.onExit)
 
         self.busy = True
+        self.stopReading()
         gra.run_in_thread(load, on_success, on_error)
 
     def showNote(self, index, before=None):
@@ -415,6 +459,7 @@ class KompanBoard(gra.NarratedBoard):
         before - segmenty przed wpisem (np. "Usunąłem.")."""
         before = before or []
         self.noteIndex = index
+        self.screen = None
         if index >= len(self.notes):
             if self.notes:
                 end = self._line('KONIEC_NOTATEK', u'To wszystko, co zapamiętałem.')
@@ -461,16 +506,20 @@ class KompanBoard(gra.NarratedBoard):
         if status == KONIEC and self.backOnEnd:  # e.g. the game was handed off: the games board again
             self.onExit()
             return
-        if status == KONIEC:  # koniec WIADOMOŚCI - ekran wejscia
+        if status == KONIEC:  # koniec WIADOMOŚCI - the screen they were opened from
             self.shown = None
             segments = [(u'', view['tekst'], view.get('path'), (view.get('audio') or {}).get('duration'))] \
                 if view.get('tekst') else None
-            self.refreshEntry(segments)
+            self.refresh(segments)
             return
         self.inMailbox = status == POCZTA
+        if self.inMailbox:
+            self.mailCanGoBack = view['mozna_wrocic']
         if not self.inMailbox:
             self.cid = view['id']
         canGoBack = view['mozna_wrocic']
+        if self.inMailbox and self.home == SKILLS:
+            canGoBack = True  # the first screen of WIADOMOŚCI: WRÓĆ to the skills screen
         if status == MYSLI:
             if self.thinkingSince is None:
                 self.thinkingSince = time.time()
@@ -524,6 +573,7 @@ class KompanBoard(gra.NarratedBoard):
         self.busy = True
         self.seq += 1
         seq = self.seq
+        self.screen = None
         self.stopReading()
         # stopReading also stops scanning, so the answer must always be shown
         # and read again - even when it is the same screen (e.g. "Przeczytaj
@@ -542,7 +592,7 @@ class KompanBoard(gra.NarratedBoard):
                 return
             if e.kind == 'state' and self.inMailbox:  # skrzynka zamknieta (np. restart serwera)
                 self.shown = None
-                self.refreshEntry()
+                self.refresh()
             elif e.kind == 'state' and self.cid:  # zapytanie nie pasowalo do stanu - pokaz aktualny
                 self.shown = None
                 self.request(lambda: kompan_client.state(self.cid))
@@ -589,6 +639,16 @@ class KompanBoard(gra.NarratedBoard):
                 # Zapis wyjscia w logu; blad (np. serwer nie dziala) nie zatrzymuje wyjscia
                 gra.run_in_thread(lambda: kompan_client.leave(cid), lambda view: None, lambda e: None)
             self.onExit()
+        elif key == 'ROZMOWA':
+            self._confirm(key, self.showEntry)
+        elif key == 'WIERSZE':
+            from modules import wiersze  # it imports this module
+            self._confirm(key, lambda: self.openBoard(wiersze.open_wiersze))
+        elif key == 'GRY':
+            from modules import przygody  # it imports this module
+            self._confirm(key, lambda: self.openBoard(przygody.open_przygody))
+        elif key == 'WROC' and self.screen == ENTRY:
+            self.showSkills()
         elif key == 'DO_ROZMOWY':
             latest = self.latest['id']
             self._confirm(key, lambda: self.request(lambda: kompan_client.come_back(latest)))
@@ -603,10 +663,14 @@ class KompanBoard(gra.NarratedBoard):
         elif key == 'POZNIEJ':
             # Nowe przestaja byc nowe; blad nie zatrzymuje (najwyzej ogloszenie wroci)
             gra.run_in_thread(kompan_client.mailbox_later, lambda result: None, lambda e: None)
-            self.showEntry()
+            self.showSkills()
         elif key == 'WIADOMOSCI':
             mode = 'nowe' if self.mailWaiting else 'lista'
             self._confirm(key, lambda: self.request(lambda: kompan_client.mailbox_start(mode)))
+        elif key == 'WROC' and self.inMailbox and not self.mailCanGoBack:
+            self.shown = None
+            self.inMailbox = False
+            self.refresh()  # the first screen of WIADOMOŚCI: the skills screen (home)
         elif key == 'WROC' and self.inMailbox:
             self.shown = None
             self.request(kompan_client.mailbox_back)
@@ -635,7 +699,7 @@ class KompanBoard(gra.NarratedBoard):
         global ACTIVE
         if not self:
             return
-        ACTIVE = False
+        ACTIVE = self.wasActive
         self.poller.Stop()
         self._stopThinking()
         gra.NarratedBoard.onExit(self)

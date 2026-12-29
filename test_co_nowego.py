@@ -119,9 +119,9 @@ class FilesTest(unittest.TestCase):
         self.assertEqual([e['id'] for e in self.pending()], ['e1'])
 
     def test_wrong_date_in_local_file_skips_only_that_entry(self):
-        # 2026-11-31 does not exist: only this entry is skipped, with a log line
+        # 2026-11-31 does not exist, 2026-12-1 would sort wrong: only these are skipped, with a log line
         self.write([entry(1)])
-        self.write([entry(8, u'2026-11-31'), entry(9, 20261123), entry(10)], self.local)
+        self.write([entry(8, u'2026-11-31'), entry(9, 20261123), entry(11, u'2026-12-1'), entry(10)], self.local)
         logged = []
         original = co_nowego._log.error
         co_nowego._log.error = lambda *args: logged.append(args)
@@ -129,7 +129,7 @@ class FilesTest(unittest.TestCase):
             self.assertEqual([e['id'] for e in self.pending()], ['e10', 'e1'])
         finally:
             co_nowego._log.error = original
-        self.assertEqual([args[3] for args in logged], ['e8', 'e9'])
+        self.assertEqual([args[3] for args in logged], ['e8', 'e9', 'e11'])
 
     def test_broken_file_starts_ap(self):
         with io.open(self.entries, 'w', encoding='utf-8') as f:

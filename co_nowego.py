@@ -42,10 +42,10 @@ def _date(text):
 
 
 def _valid_date(text):
-    """Is it a real RRRR-MM-DD date (2026-11-31 is not)?"""
+    """Is it a real RRRR-MM-DD date (2026-11-31 is not)? Only the full form:
+    the entries are sorted by this text, so 2026-12-1 would sort wrong."""
     try:
-        _date(text)
-        return True
+        return _date(text).isoformat() == text
     except (TypeError, ValueError):
         return False
 

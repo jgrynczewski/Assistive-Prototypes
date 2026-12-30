@@ -73,8 +73,18 @@ def publish(pid):
 def update(pid):
     """In a thread: the poem's new version over its published work (Wicero
     replaces the files of the work with the same source; it stays public and
-    the limit of publications counts only the first publication) -> work id."""
-    return wicero_client.upload_poem(kompan_client.poem_for_studio(pid))['workId']
+    the limit of publications counts only the first publication) -> work id,
+    or NOT_PUBLIC (withdrawn / removed meanwhile elsewhere, e.g. the web panel:
+    the new version is there, but nobody else sees it)."""
+    work = wicero_client.upload_poem(kompan_client.poem_for_studio(pid))
+    if work.get('visibility') != poems.PUBLIC:
+        return NotPublic(work['workId'])
+    return work['workId']
+
+
+class NotPublic(object):
+    def __init__(self, work_id):
+        self.work_id = work_id
 
 
 # Publications in the background. Both are changed ONLY in the GUI thread (the
@@ -83,6 +93,7 @@ PUBLISHING = set()   # ids of poems being published now
 PUBLISHED = {}       # pid -> work id, published in this AP run; laid over the
                      # works from Wicero when shown, so a reload with an older
                      # answer does not lose it (withdrawing removes the entry)
+HIDDEN = {}          # pid -> work id, found private when sending a new version
 PUBLISHING_TEXT = u'Publikuję wiersz. Powiem Ci, kiedy inni będą mogli go przeczytać.'
 STILL_PUBLISHING = u'Ten wiersz jeszcze się publikuje.'
 UPDATING_TEXT = u'Wysyłam nową wersję. Powiem Ci, kiedy inni będą ją widzieć.'
@@ -96,6 +107,8 @@ def with_published(works):
         return None
     for pid, work_id in PUBLISHED.items():
         works = poems.with_visibility(works, pid, work_id, poems.PUBLIC)
+    for pid, work_id in HIDDEN.items():
+        works = poems.with_visibility(works, pid, work_id, 'private')
     return works
 
 
@@ -121,7 +134,13 @@ def publish_in_background(pid, title, new_version=False):
 
     def finished(work_id, error):  # GUI thread
         PUBLISHING.discard(pid)
-        if work_id is not None:
+        if isinstance(work_id, NotPublic):
+            PUBLISHED.pop(pid, None)
+            HIDDEN[pid] = work_id.work_id
+            text = (u'Nowa wersja wiersza „%s” jest w AbleLab Studio, '
+                    u'ale wiersz nie jest teraz opublikowany.' % title)
+        elif work_id is not None:
+            HIDDEN.pop(pid, None)
             PUBLISHED[pid] = work_id
             text = u'Wiersz „%s” mogą już czytać inni w AbleLab Studio.' % title
             if new_version:
@@ -448,6 +467,7 @@ class PoemsBoard(gra.NarratedBoard):
 
         def shown(work_id):
             PUBLISHED.pop(pid, None)
+            HIDDEN.pop(pid, None)
             self.worksAsked += 1  # an answer from before the withdrawal does not count
             self.works = poems.with_visibility(with_published(self.works), pid, work_id, 'private')
             self.showPoem([spoken(poems.WITHDRAWN)])

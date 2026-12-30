@@ -405,6 +405,7 @@ class PoemsBoard(gra.NarratedBoard):
 
         def shown(work_id):
             PUBLISHED.pop(pid, None)
+            self.worksAsked += 1  # an answer from before the withdrawal does not count
             self.works = poems.with_visibility(with_published(self.works), pid, work_id, 'private')
             self.showPoem([spoken(poems.WITHDRAWN)])
 

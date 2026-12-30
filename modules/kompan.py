@@ -414,9 +414,11 @@ class KompanBoard(gra.NarratedBoard):
             wx.CallAfter(lambda: self and self.refresh(stayOnError=True))
         return result
 
-    def showEntry(self, segments=None):
+    def showEntry(self, segments=None, header=True):
         """Ekran wejscia. segments - tekst zamiast "Kompan" (np. po przejrzeniu
-        wpisow albo wiadomosci); with the skills screen no "Kompan" header."""
+        wpisow albo wiadomosci). header=False - straight from ROZMOWA on the
+        skills screen: no "Kompan" header, the buttons are read at once
+        (ablelab-plany #186); every other way back keeps it."""
         self.inMailbox = False
         self.home = self.screen = ENTRY
         options = []
@@ -428,10 +430,8 @@ class KompanBoard(gra.NarratedBoard):
         if self.mailButton:
             options.append(self._item('WIADOMOSCI', self.mailButton))
         self.setButtons(options, (['WROC'] if self.withSkills else []) + ['ZAKONCZ'])
-        if not segments and not self.withSkills:
+        if not segments and header:
             segments = [self._line('KOMPAN', u'Kompan')]
-        # From the skills screen the user already is in Kompan: no header, the
-        # buttons are read at once (ablelab-plany #186)
         self.setSegments(paragraphs(segments or []))
         self.startReading()
 
@@ -669,7 +669,7 @@ class KompanBoard(gra.NarratedBoard):
                 gra.run_in_thread(lambda: kompan_client.leave(cid), lambda view: None, lambda e: None)
             self.onExit()
         elif key == 'ROZMOWA':
-            self._confirm(key, self.showEntry)
+            self._confirm(key, lambda: self.showEntry(header=False))
         elif key == 'WIERSZE':
             from modules import wiersze  # it imports this module
             self._confirm(key, lambda: self.openBoard(wiersze.open_wiersze))

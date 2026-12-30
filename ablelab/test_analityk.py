@@ -128,6 +128,27 @@ class TestLogAP(unittest.TestCase):
         self.assertEqual([w[3] for w in A.czytaj_log_ap(p, datetime(2026, 12, 26, 22, 0))],
                          ["modules/b.py:2 second"])
 
+    def test_messages_on_more_lines_and_repeated_frames(self):
+        p = os.path.join(self.d, "ap.log")
+        f = open(p, "w")
+        f.write("2026-12-26 22:42:00 ERROR blad odpowiedzi:\n")
+        f.write("druga linia komunikatu\n")
+        f.write("Traceback (most recent call last):\n")
+        f.write('  File "modules/a.py", line 1, in f\n')
+        f.write("  [Previous line repeated 996 more times]\n")
+        f.write('  File "modules/a.py", line 3, in g\n')
+        f.write("ValueError: line1\n")
+        f.write("line2\n")
+        f.write("\n")
+        f.write("During handling of the above exception, another exception occurred:\n")
+        f.write("\n")
+        f.write("Traceback (most recent call last):\n")
+        f.write('  File "modules/b.py", line 2, in second\n')
+        f.write("ValueError\n")
+        f.close()
+        self.assertEqual([w[3] for w in A.czytaj_log_ap(p, datetime(2026, 12, 26, 22, 0))],
+                         ["modules/b.py:2 second"])
+
     def test_old_entry_keeps_its_traceback_out(self):
         p = os.path.join(self.d, "ap.log")
         f = open(p, "w")

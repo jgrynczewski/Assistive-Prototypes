@@ -267,6 +267,7 @@ DOCKER_BLAD_RE = re.compile(
 # A frame of a Python traceback: `  File "/path/x.py", line 120, in onPress`
 FRAME_RE = re.compile(r'^\s+File "([^"]+)", line (\d+), in (\S+)\s*$')
 TRACEBACK_HEAD = "Traceback (most recent call last)"
+STRAY_HEAD = "Exception in thread"  # threading prints it before its own traceback
 # Chained exceptions (Python 3): the traceback after it is the one that was raised
 CHAIN_LINES = ("During handling of the above exception", "The above exception was the direct cause")
 
@@ -301,11 +302,13 @@ def _traceback_step(linia, state, frames):
     the last: emptied when a chained one starts)."""
     if state is None:
         return None
+    if linia.startswith(STRAY_HEAD):
+        return None  # a thread's own traceback follows - not this entry's
     if linia.startswith(TRACEBACK_HEAD):
         if state in ("head", "chain"):
             del frames[:]
             return "frames"
-        return None  # another traceback, not this entry's
+        return None  # another traceback without a chain line - not this entry's
     if linia.startswith(CHAIN_LINES):
         return "chain" if state in ("frames", "ended") else None
     if state == "frames":
@@ -313,12 +316,12 @@ def _traceback_step(linia, state, frames):
         if frame:
             frames.append(frame.groups())
             return "frames"
-        if linia.startswith("    "):  # the source line of a frame
+        if linia[:1].isspace():  # a source line, "[Previous line repeated ...]"
             return "frames"
         return "ended"  # its exception line
-    if state in ("ended", "chain") and not linia.strip():
-        return state  # the empty lines around a chain line
-    return None  # "head": something else first - no traceback of its own
+    # "head": the rest of a message on more lines; "ended" / "chain": more lines
+    # of the exception message, empty lines around a chain line
+    return state
 
 
 def czytaj_log_ap(sciezka, od_dt, ap_dir=None):

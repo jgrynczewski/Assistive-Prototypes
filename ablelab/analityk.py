@@ -264,9 +264,42 @@ DOCKER_BLAD_RE = re.compile(
 )
 
 
-def czytaj_log_ap(sciezka, od_dt):
-    """Zwraca liste (dt, poziom, tresc) z poziomow WARNING+ po od_dt."""
+# A frame of a Python traceback: `  File "/path/x.py", line 120, in onPress`
+FRAME_RE = re.compile(r'^\s+File "([^"]+)", line (\d+), in (\S+)\s*$')
+
+
+def frame_place(frames, ap_dir):
+    """The place of an exception from its traceback frames [(path, line,
+    function)]: "modules/x.py:120 onPress" - the last frame in the AP folder
+    (relative path), else the last one with the file name only (a library).
+    Only the path, the number and the name: no message, no source line
+    (watki/logi.md, rule 4). "" - no frames."""
+    if not frames:
+        return ""
+    root = os.path.normpath(ap_dir) + os.sep if ap_dir else None
+
+    def inside(path):
+        return not os.path.isabs(path) or (root is not None and os.path.normpath(path).startswith(root))
+
+    own = [f for f in frames if inside(f[0])]
+    path, line, function = (own or frames)[-1]
+    if not own:
+        shown = os.path.basename(path)
+    elif os.path.isabs(path):
+        shown = os.path.normpath(path)[len(root):]
+    else:
+        shown = os.path.normpath(path)
+    return "{0}:{1} {2}".format(shown.replace(os.sep, "/"), line, function)
+
+
+def czytaj_log_ap(sciezka, od_dt, ap_dir=None):
+    """Zwraca liste (dt, poziom, tresc, miejsce) z poziomow WARNING+ po od_dt.
+    miejsce - where an exception was raised, from the traceback under the
+    entry (frame_place; ap_dir - the AP folder, by default the log's folder);
+    "" without a traceback."""
+    ap_dir = ap_dir or os.path.dirname(os.path.abspath(sciezka))
     wynik = []
+    frames = None  # the frames under the last entry taken, None - not taken
     if not os.path.isfile(sciezka):
         return wynik
     try:
@@ -281,7 +314,13 @@ def czytaj_log_ap(sciezka, od_dt):
                 linia = surowa.rstrip("\n")
             m = LOG_RE.match(linia)
             if not m:
+                frame = FRAME_RE.match(linia) if frames is not None else None
+                if frame:
+                    frames.append(frame.groups())
                 continue
+            if frames:
+                wynik[-1] = wynik[-1][:3] + (frame_place(frames, ap_dir),)
+            frames = None
             poziom = m.group(2)
             if poziom not in POZIOMY:
                 continue
@@ -291,7 +330,10 @@ def czytaj_log_ap(sciezka, od_dt):
                 continue
             if dt < od_dt:
                 continue
-            wynik.append((dt, poziom, m.group(3)))
+            wynik.append((dt, poziom, m.group(3), ""))
+            frames = []
+        if frames:
+            wynik[-1] = wynik[-1][:3] + (frame_place(frames, ap_dir),)
     finally:
         f.close()
     return wynik
@@ -403,18 +445,20 @@ def _parsuj_iso(s):
 # --- skrot + dedup -----------------------------------------------------------
 
 def grupuj(zdarzenia, imiona, prog):
-    """zdarzenia: lista (zrodlo, poziom, tresc[, dt]) -> lista grup posortowana malejaco.
-    With the times: "pierwszy" and "ostatni" - the first and the last one."""
+    """zdarzenia: lista (zrodlo, poziom, tresc[, dt[, miejsce]]) -> lista grup posortowana malejaco.
+    With the times: "pierwszy" and "ostatni" - the first and the last one;
+    miejsce - where an exception was raised (another place - another group)."""
     grupy = {}
     for zdarzenie in zdarzenia:
         zrodlo, poziom, tresc = zdarzenie[:3]
         dt = zdarzenie[3] if len(zdarzenie) > 3 else None
-        klucz = (zrodlo, poziom, podpis(tresc, imiona))
+        miejsce = zdarzenie[4] if len(zdarzenie) > 4 else ""
+        klucz = (zrodlo, poziom, podpis(tresc, imiona), miejsce)
         g = grupy.get(klucz)
         if g is None:
             g = {"zrodlo": zrodlo, "poziom": poziom, "podpis": klucz[2],
                  "liczba": 0, "przyklad": anonimizuj(REQ_RE.sub("", tresc), imiona),
-                 "pierwszy": None, "ostatni": None}
+                 "pierwszy": None, "ostatni": None, "miejsce": miejsce}
             grupy[klucz] = g
         g["liczba"] += 1
         if dt is not None:
@@ -611,8 +655,9 @@ def zbuduj_skrot(grupy, koszty_modelu, koszty_suma, delta_h):
             powt = ""
             if g.get("dni", 0) > 1:
                 powt = " [powtarza sie {0}. dzien]".format(g["dni"])
-            linie.append("- {0} x{1} ({2}){3}{4}: {5}".format(
-                g["poziom"], g["liczba"], g["zrodlo"], powt, group_times(g), g["przyklad"][:300]))
+            miejsce = " (w {0})".format(g["miejsce"]) if g.get("miejsce") else ""
+            linie.append("- {0} x{1} ({2}){3}{4}: {5}{6}".format(
+                g["poziom"], g["liczba"], g["zrodlo"], powt, group_times(g), g["przyklad"][:300], miejsce))
     else:
         linie.append("Brak bledow i ostrzezen w oknie.")
     if koszty_suma > 0:
@@ -820,8 +865,8 @@ def main(argv):
         if not nazwa:
             continue
         sciezka = os.path.join(cfg["AP_DIR"], nazwa)
-        for dt, poziom, tresc in czytaj_log_ap(sciezka, od_dt):
-            zdarzenia.append((nazwa, poziom, tresc, dt))
+        for dt, poziom, tresc, miejsce in czytaj_log_ap(sciezka, od_dt, cfg["AP_DIR"]):
+            zdarzenia.append((nazwa, poziom, tresc, dt, miejsce))
     # kontenery
     for kont in cfg["KONTENERY"].split(","):
         kont = kont.strip()

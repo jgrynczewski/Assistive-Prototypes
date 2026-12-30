@@ -61,6 +61,43 @@ class TestLogAP(unittest.TestCase):
         poziomy = [w[1] for w in wynik]
         self.assertEqual(poziomy, ["ERROR", "WARNING"])  # INFO i stary ERROR odpadaja
 
+    def test_place_of_an_exception_without_its_message(self):
+        # ablelab-plany #163: where it was raised (file:line function), never the message
+        ap = os.path.join(self.d, "ap")
+        p = os.path.join(self.d, "ap.log")
+        f = open(p, "w")
+        f.write("2026-12-26 22:39:00 ERROR ap: wyjatek ValueError\n")
+        f.write("Traceback (most recent call last):\n")
+        f.write('  File "ap.py", line 40, in <module>\n')
+        f.write("    app.MainLoop()\n")
+        f.write('  File "%s/modules/kompan.py", line 120, in onPress\n' % ap)
+        f.write("    number = int(text)\n")
+        f.write('  File "/usr/lib/python2.7/json/decoder.py", line 380, in raw_decode\n')
+        f.write("ValueError: invalid literal for int() with base 10: 'Jan Kowalski'\n")
+        f.write("2026-12-26 22:40:00 WARNING bez sladu\n")
+        f.write("2026-12-26 22:41:00 ERROR ap: wyjatek KeyError\n")
+        f.write("Traceback (most recent call last):\n")
+        f.write('  File "/usr/lib/python2.7/threading.py", line 801, in run\n')
+        f.write("KeyError: 'x'\n")
+        f.close()
+        wynik = A.czytaj_log_ap(p, datetime(2026, 12, 26, 22, 0), ap)
+        self.assertEqual([w[3] for w in wynik], ["modules/kompan.py:120 onPress", "", "threading.py:801 run"])
+        summary = A.zbuduj_skrot(A.grupuj([("ap.log", w[1], w[2], w[0], w[3]) for w in wynik], set(), 1),
+                                 {}, 0.0, 1.0)
+        self.assertIn("- ERROR x1 (ap.log) [22:39]: ap: wyjatek ValueError (w modules/kompan.py:120 onPress)",
+                      summary)
+        for private in ("Kowalski", "int(text)", "invalid literal", self.d):
+            self.assertNotIn(private, summary)
+
+    def test_old_entry_keeps_its_traceback_out(self):
+        p = os.path.join(self.d, "ap.log")
+        f = open(p, "w")
+        f.write("2026-12-26 08:00:00 ERROR stare, poza oknem\n")
+        f.write('  File "modules/x.py", line 1, in f\n')
+        f.write("2026-12-26 22:41:00 ERROR nowe\n")
+        f.close()
+        self.assertEqual([w[3] for w in A.czytaj_log_ap(p, datetime(2026, 12, 26, 22, 0))], [""])
+
     def test_brak_pliku_nie_wywala(self):
         self.assertEqual(A.czytaj_log_ap(os.path.join(self.d, "x.log"),
                                          datetime(2000, 1, 1)), [])

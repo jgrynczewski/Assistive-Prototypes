@@ -70,6 +70,13 @@ def publish(pid):
     return work['workId']
 
 
+def update(pid):
+    """In a thread: the poem's new version over its published work (Wicero
+    replaces the files of the work with the same source; it stays public and
+    the limit of publications counts only the first publication) -> work id."""
+    return wicero_client.upload_poem(kompan_client.poem_for_studio(pid))['workId']
+
+
 # Publications in the background. Both are changed ONLY in the GUI thread (the
 # start here, the end through wx.CallAfter), so two publications never race.
 PUBLISHING = set()   # ids of poems being published now
@@ -78,6 +85,7 @@ PUBLISHED = {}       # pid -> work id, published in this AP run; laid over the
                      # answer does not lose it (withdrawing removes the entry)
 PUBLISHING_TEXT = u'Publikuję wiersz. Powiem Ci, kiedy inni będą mogli go przeczytać.'
 STILL_PUBLISHING = u'Ten wiersz jeszcze się publikuje.'
+UPDATING_TEXT = u'Wysyłam nową wersję. Powiem Ci, kiedy inni będą ją widzieć.'
 RESULTS = {}         # pid -> the last result text, until said (announcer or screen)
 
 
@@ -91,19 +99,20 @@ def with_published(works):
     return works
 
 
-def publish_in_background(pid, title):
+def publish_in_background(pid, title, new_version=False):
     """OPUBLIKUJ -> TAK: the poem goes to AbleLab Studio in a thread; the user
     goes on. The board is never refreshed by it; the result is one message
     from the background announcer (notices), after the speaking modules are
     left. The error is kept as it is (gra.run_in_thread would turn the limit
-    of publications into a plain server error). GUI thread only."""
+    of publications into a plain server error). new_version - a fixed poem
+    over its published work (no new publication). GUI thread only."""
     if pid in PUBLISHING:
         return False
     PUBLISHING.add(pid)
 
     def worker():
         try:
-            work_id = publish(pid)
+            work_id = update(pid) if new_version else publish(pid)
         except Exception as e:  # noqa - any failure is said, AP goes on
             _log.warning('poems - publish %s: %r', pid, e)
             wx.CallAfter(finished, None, e)
@@ -115,6 +124,11 @@ def publish_in_background(pid, title):
         if work_id is not None:
             PUBLISHED[pid] = work_id
             text = u'Wiersz „%s” mogą już czytać inni w AbleLab Studio.' % title
+            if new_version:
+                text = u'Inni widzą już nową wersję wiersza „%s” w AbleLab Studio.' % title
+        elif new_version:
+            text = (u'Nie udało się wysłać nowej wersji wiersza „%s”. '
+                    u'W AbleLab Studio jest nadal poprzednia.' % title)
         else:
             text = poems.failure_text(error)
             if text == poems.PUBLISH_FAILED:
@@ -180,6 +194,8 @@ class PoemsBoard(gra.NarratedBoard):
         self.screen = None
         self.shownOnce = False
         self.worksAsked = 0      # fetchWorks: only the latest answer counts
+        self.fixing = None       # POPRAW: (pid, its "zmieniono") - after Kompan:
+                                 # published and changed -> send the new version?
         gra.NarratedBoard.__init__(self, parent, health.get('interface', {}),
                                    [('WROC', 'wroc'), ('ZAKONCZ', 'zakoncz'),
                                     ('WYBRALES', 'wybrales'), ('DALEJ', 'dalej'),
@@ -301,7 +317,8 @@ class PoemsBoard(gra.NarratedBoard):
         self.screen = CONFIRM
         self.confirming = action
         question = {'USUN': u'Usunąć wiersz „%s”?',
-                    'OPUBLIKUJ': u'Opublikować wiersz „%s”? Każdy będzie mógł go przeczytać.'}[action]
+                    'OPUBLIKUJ': u'Opublikować wiersz „%s”? Każdy będzie mógł go przeczytać.',
+                    'AKTUALIZUJ': u'Wiersz „%s” jest opublikowany. Wysłać nową wersję do AbleLab Studio?'}[action]
         self.setButtons([self._option('TAK', u'Tak'), self._option('NIE', u'Nie')], ['ZAKONCZ'])
         self.setSegments([spoken(question % self.poem['tytul'])])
         self.startReading()
@@ -337,8 +354,27 @@ class PoemsBoard(gra.NarratedBoard):
             self.items = items
             self.fetchWorks()
             self.page = 0
-            self.showList(before)
+            fixed = self.fixedPublished()
+            if fixed:  # the user's own action (POPRAW) comes back with a question
+                self.poem = fixed
+                self.showConfirm('AKTUALIZUJ')
+            else:
+                self.showList(before)
         self._request(kompan_client.poems, shown)
+
+    def fixedPublished(self):
+        """After POPRAW: the poem if it changed and is public (as known now) -
+        else None. A publication still going: no question (rare - its result
+        is said as usual)."""
+        fixing, self.fixing = self.fixing, None
+        if not fixing:
+            return None
+        pid, before = fixing
+        item = next((i for i in self.items or [] if i.get('id') == pid), None)
+        if (item is None or item.get('zmieniono') == before or pid in PUBLISHING
+                or not poems.is_published(with_published(self.works), pid)):
+            return None
+        return item
 
     def fetchWorks(self):
         """The works in AbleLab Studio in the background (Wicero may be slow or
@@ -381,6 +417,13 @@ class PoemsBoard(gra.NarratedBoard):
         list of poems - the matter is closed for the user (owner 2026-12-30)."""
         if publish_in_background(self.poem['id'], self.poem['tytul']):
             self.showList([spoken(PUBLISHING_TEXT)])
+        else:
+            self.showList([spoken(STILL_PUBLISHING)])
+
+    def updatePoem(self):
+        """AKTUALIZUJ -> TAK: like publishing - in the background, back to the list."""
+        if publish_in_background(self.poem['id'], self.poem['tytul'], new_version=True):
+            self.showList([spoken(UPDATING_TEXT)])
         else:
             self.showList([spoken(STILL_PUBLISHING)])
 
@@ -460,6 +503,7 @@ class PoemsBoard(gra.NarratedBoard):
             self._confirm(key, lambda: self.toKompan(lambda: kompan_client.poem_start(pid, 'wyslij')))
         elif key == 'POPRAW' and self.poem:
             pid = self.poem['id']
+            self.fixing = (pid, self.poem.get('zmieniono'))
             self._confirm(key, lambda: self.toKompan(lambda: kompan_client.poem_start(pid)))
         elif key == 'USUN' and self.poem:
             self._confirm(key, lambda: self.showConfirm('USUN'))
@@ -471,6 +515,10 @@ class PoemsBoard(gra.NarratedBoard):
             self._confirm(key, self.withdrawPoem)
         elif key == 'TAK' and self.screen == CONFIRM and self.confirming == 'OPUBLIKUJ':
             self._confirm(key, self.publishPoem)
+        elif key == 'TAK' and self.screen == CONFIRM and self.confirming == 'AKTUALIZUJ':
+            self._confirm(key, self.updatePoem)
+        elif key == 'NIE' and self.screen == CONFIRM and self.confirming == 'AKTUALIZUJ':
+            self.showList()
         elif key == 'TAK' and self.screen == CONFIRM:
             self._confirm(key, self.removePoem)
         elif key == 'NIE' and self.screen == CONFIRM:

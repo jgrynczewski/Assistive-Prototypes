@@ -173,8 +173,12 @@ class SendersBoard(Board):
 
     def onSelect(self, key):
         if key == 'INNE':
-            # Scanning goes on from the start (reset before onSelect)
+            # The page change is said first (also back from the last to the first
+            # page), then scanning goes on from the start (reset before onSelect)
+            self.stoper.Stop()
             self.showPage(self.page + 1)
+            say_then(u'Strona %d z %d.' % (self.page + 1, len(self.pages)),
+                     lambda: self and _resume(self))
             return
         self.stoper.Stop()
         TypesBoard(self, self.senders[key]).Show(True)

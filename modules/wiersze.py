@@ -77,6 +77,7 @@ PUBLISHED = {}       # pid -> work id, published in this AP run; laid over the
                      # answer does not lose it (withdrawing removes the entry)
 PUBLISHING_TEXT = u'Publikuję wiersz. Powiem Ci, kiedy inni będą mogli go przeczytać.'
 STILL_PUBLISHING = u'Ten wiersz jeszcze się publikuje.'
+RESULTS = {}         # pid -> the last result text, until said (announcer or screen)
 
 
 def with_published(works):
@@ -112,14 +113,18 @@ def publish_in_background(pid, title):
         PUBLISHING.discard(pid)
         if work_id is not None:
             PUBLISHED[pid] = work_id
-            notices.add(u'Wiersz „%s” mogą już czytać inni w AbleLab Studio.' % title)
-            return
-        text = poems.failure_text(error)
-        if text == poems.PUBLISH_FAILED:
-            text = u'Nie udało się opublikować wiersza „%s”. Spróbuj później.' % title
-        else:  # the limit - the server's own words
-            text = u'Wiersz „%s” nie został opublikowany. %s' % (title, text)
-        notices.add(text)
+            text = u'Wiersz „%s” mogą już czytać inni w AbleLab Studio.' % title
+        else:
+            text = poems.failure_text(error)
+            if text == poems.PUBLISH_FAILED:
+                text = u'Nie udało się opublikować wiersza „%s”. Spróbuj później.' % title
+            else:  # the limit - the server's own words
+                text = u'Wiersz „%s” nie został opublikowany. %s' % (title, text)
+        if notices.has_reader():
+            RESULTS[pid] = text
+            notices.add(text)
+        else:  # no announcer in this process: said at once, or the promise is not kept
+            say(text)
 
     t = threading.Thread(target=worker)
     t.daemon = True
@@ -171,7 +176,6 @@ class PoemsBoard(gra.NarratedBoard):
         self.part = 0
         self.screen = None
         self.shownOnce = False
-        notices.hold('wiersze')  # results said after leaving (a speaking module)
         gra.NarratedBoard.__init__(self, parent, health.get('interface', {}),
                                    [('WROC', 'wroc'), ('ZAKONCZ', 'zakoncz'),
                                     ('WYBRALES', 'wybrales'), ('DALEJ', 'dalej'),
@@ -180,6 +184,9 @@ class PoemsBoard(gra.NarratedBoard):
         for button in self.bottomButtons():
             self.speech[button['key']] = self.speech.get(button['key']) or button['text']
         self.showList()
+        # Background results said after leaving (a speaking module); only once
+        # the board exists - a failed build must not hold them forever
+        notices.hold('wiersze')
 
     def bottomButtons(self):
         return [{'key': 'INNE', 'text': u'Inne wiersze'},
@@ -353,6 +360,18 @@ class PoemsBoard(gra.NarratedBoard):
         else:
             self.showList([spoken(STILL_PUBLISHING)])
 
+    def publishingState(self):
+        """"Publikuję…" pressed: still going - said so; finished meanwhile (the
+        board refreshes nothing by itself) - the result here, not again later."""
+        pid = self.poem['id']
+        if pid in PUBLISHING:
+            self.showPoem([spoken(STILL_PUBLISHING)])
+            return
+        text = RESULTS.pop(pid, None)
+        if text:
+            notices.discard(text)
+        self.showPoem([spoken(text)] if text else None)
+
     def withdrawPoem(self):
         pid = self.poem['id']
         work = poems.poem_work(with_published(self.works), pid)
@@ -422,9 +441,7 @@ class PoemsBoard(gra.NarratedBoard):
         elif key == 'OPUBLIKUJ' and self.poem and self.screen == POEM:
             self._confirm(key, lambda: self.showConfirm('OPUBLIKUJ'))
         elif key == 'PUBLIKUJE' and self.poem and self.screen == POEM:
-            # Finished meanwhile: the screen as it is now (the board refreshes nothing by itself)
-            self._confirm(key, lambda: self.showPoem(
-                [spoken(STILL_PUBLISHING)] if self.poem['id'] in PUBLISHING else None))
+            self._confirm(key, self.publishingState)
         elif key == 'COFNIJ' and self.poem and self.screen == POEM:
             self._confirm(key, self.withdrawPoem)
         elif key == 'TAK' and self.screen == CONFIRM and self.confirming == 'OPUBLIKUJ':

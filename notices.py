@@ -9,7 +9,8 @@ import threading
 
 _lock = threading.Lock()
 _texts = []
-_held = set()   # speaking modules open now (e.g. the poems board): wait for them
+_held = {}      # owner -> count: speaking modules open now (e.g. poems boards)
+_reader = [False]  # the background announcer runs in this AP process
 
 
 def add(text):
@@ -26,14 +27,36 @@ def take():
 
 
 def hold(owner):
-    """A module that speaks itself is open: messages wait until it is left."""
+    """A module that speaks itself is open: messages wait until it is left.
+    Counted - the same module may be open twice (nested boards)."""
     with _lock:
-        _held.add(owner)
+        _held[owner] = _held.get(owner, 0) + 1
 
 
 def release(owner):
     with _lock:
-        _held.discard(owner)
+        count = _held.get(owner, 0) - 1
+        if count > 0:
+            _held[owner] = count
+        else:
+            _held.pop(owner, None)
+
+
+def discard(text):
+    """A message already said in another way (e.g. on the screen) - not again."""
+    with _lock:
+        if text in _texts:
+            _texts.remove(text)
+
+
+def reader_started():
+    _reader[0] = True
+
+
+def has_reader():
+    """False - no announcer in this process (another AP holds its lock, or a
+    module runs alone): the caller says the result itself."""
+    return _reader[0]
 
 
 def held():

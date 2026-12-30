@@ -524,6 +524,7 @@ class Notifier(wx.EvtHandler):
         self.timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self._tick, self.timer)
         self.timer.Start(NOTIFY_FIRST_DELAY, oneShot=True)
+        notices.reader_started()  # background results are said by this announcer
 
     def _lock(self):
         """Blokada na czas zycia procesu (zwalniana przez system przy jego koncu)."""
@@ -581,12 +582,17 @@ class Notifier(wx.EvtHandler):
                 if not queue:
                     queue = fetch()
                     self.startup = False
-                # Results of work done in the background (e.g. a published poem);
-                # held ones go to self.pending like the others
-                queue += [('ap', text) for text in notices.take()]
+                # Results of work done in the background (e.g. a published poem).
+                # Held ones stay in notices, never in self.pending - pending
+                # stops fetch(), and Wicero / Kompan must still be announced
+                if not active('ap'):
+                    queue += [('ap', text) for text in notices.take()]
                 for source, text in queue:
                     if active(source):  # wejscie do modulu w trakcie zapytania / czytania
-                        self.pending.append((source, text))
+                        if source == 'ap':
+                            notices.add(text)
+                        else:
+                            self.pending.append((source, text))
                         continue
                     say(text, wait=True)
             finally:

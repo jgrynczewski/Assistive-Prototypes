@@ -510,9 +510,15 @@ def grupuj(zdarzenia, imiona, prog):
                 g["pierwszy"] = dt
             if g["ostatni"] is None or dt > g["ostatni"]:
                 g["ostatni"] = dt
+    # The threshold counts one message together, from all its places (2 here,
+    # 1 there with prog 3 - shown, each place in its own group; owner 2026-12-30)
+    razem = {}
+    for g in grupy.values():
+        k = (g["zrodlo"], g["poziom"], g["podpis"])
+        razem[k] = razem.get(k, 0) + g["liczba"]
     lista = list(grupy.values())
     lista.sort(key=lambda g: g["liczba"], reverse=True)
-    return [g for g in lista if g["liczba"] >= prog]
+    return [g for g in lista if razem[(g["zrodlo"], g["poziom"], g["podpis"])] >= prog]
 
 
 def oznacz_powtorki(grupy, stan, dzis):
@@ -716,8 +722,9 @@ def wniosek_heurystyczny(grupy):
     """Bez AI: krotkie propozycje na podstawie grup."""
     prop = []
     for g in grupy[:3]:
-        prop.append("- Zbadac: {0} ({1} x{2}) - {3}".format(
-            g["podpis"][:120], g["zrodlo"], g["liczba"], g["poziom"]))
+        miejsce = " w {0}".format(g["miejsce"]) if g.get("miejsce") else ""
+        prop.append("- Zbadac: {0} ({1} x{2}{4}) - {3}".format(
+            g["podpis"][:120], g["zrodlo"], g["liczba"], g["poziom"], miejsce))
     if not prop:
         return "Brak sygnalow wymagajacych uwagi."
     return "\n".join(prop)

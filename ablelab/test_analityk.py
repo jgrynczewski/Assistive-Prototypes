@@ -149,6 +149,15 @@ class TestLogAP(unittest.TestCase):
         self.assertEqual([w[3] for w in A.czytaj_log_ap(p, datetime(2026, 12, 26, 22, 0))],
                          ["modules/b.py:2 second"])
 
+    def test_the_threshold_counts_a_message_from_all_its_places(self):
+        zdarzenia = [("ap.log", "ERROR", "brak polaczenia", None, "modules/kompan.py:5 a")] * 2 + \
+                    [("ap.log", "ERROR", "brak polaczenia", None, "modules/radio.py:9 b")]
+        grupy = A.grupuj(zdarzenia, set(), 3)
+        self.assertEqual(sorted((g["miejsce"], g["liczba"]) for g in grupy),
+                         [("modules/kompan.py:5 a", 2), ("modules/radio.py:9 b", 1)])
+        self.assertIn("x2 w modules/kompan.py:5 a", A.wniosek_heurystyczny(grupy))
+        self.assertEqual(A.grupuj(zdarzenia[:2], set(), 3), [])  # 2 together - below
+
     def test_a_long_chain_still_gives_the_last(self):
         p = os.path.join(self.d, "ap.log")
         f = open(p, "w")

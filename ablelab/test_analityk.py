@@ -149,6 +149,20 @@ class TestLogAP(unittest.TestCase):
         self.assertEqual([w[3] for w in A.czytaj_log_ap(p, datetime(2026, 12, 26, 22, 0))],
                          ["modules/b.py:2 second"])
 
+    def test_a_long_chain_still_gives_the_last(self):
+        p = os.path.join(self.d, "ap.log")
+        f = open(p, "w")
+        f.write("2026-12-26 22:42:00 ERROR blad\n")
+        for n in range(5):
+            if n:
+                f.write("\nDuring handling of the above exception, another exception occurred:\n\n")
+            f.write("Traceback (most recent call last):\n")
+            f.write('  File "modules/m%d.py", line 1, in f\n' % n)
+            f.write("ValueError: a\nb\nc\n")
+        f.close()
+        self.assertEqual([w[3] for w in A.czytaj_log_ap(p, datetime(2026, 12, 26, 22, 0))],
+                         ["modules/m4.py:1 f"])
+
     def test_raw_lines_of_other_programs_do_not_lend_their_traceback(self):
         p = os.path.join(self.d, "ap.log")
         f = open(p, "w")

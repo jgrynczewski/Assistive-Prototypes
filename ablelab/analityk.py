@@ -309,6 +309,7 @@ def _traceback_step(linia, state, frames, extra):
     if linia.startswith(TRACEBACK_HEAD):
         if state in ("head", "chain"):
             del frames[:]
+            extra.clear()  # counted per traceback of a chain
             return "frames"
         return None  # another traceback without a chain line - not this entry's
     if linia.startswith(CHAIN_LINES):

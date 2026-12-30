@@ -54,12 +54,13 @@ def load_works():
 
 
 def load():
-    """In a thread: the list of poems, the recordings of Kompan's buttons and
-    the user's works in AbleLab Studio."""
+    """In a thread: the list of poems and the recordings of Kompan's buttons.
+    The works in AbleLab Studio come separately (PoemsBoard.fetchWorks) - the
+    poems are on this computer and must not wait for the internet."""
     health = kompan_client.health()
     for item in health.get('interface', {}).values():
         item['path'] = kompan_client.audio_file(item.get('audio'))
-    return health, kompan_client.poems(), load_works()
+    return health, kompan_client.poems()
 
 
 def publish(pid):
@@ -142,9 +143,11 @@ def open_wiersze(parent, failed=None):
     failed() - called when the board could not be loaded (parent stays)."""
 
     def on_success(result):
-        health, items, works = result
-        PoemsBoard(parent, health, items, works).Show(True)
+        health, items = result
+        poems_board = PoemsBoard(parent, health, items)
+        poems_board.Show(True)
         parent.Hide()
+        poems_board.fetchWorks()
 
     def on_error(e):
         say(kompan.error_text(e))
@@ -176,6 +179,7 @@ class PoemsBoard(gra.NarratedBoard):
         self.part = 0
         self.screen = None
         self.shownOnce = False
+        self.worksAsked = 0      # fetchWorks: only the latest answer counts
         gra.NarratedBoard.__init__(self, parent, health.get('interface', {}),
                                    [('WROC', 'wroc'), ('ZAKONCZ', 'zakoncz'),
                                     ('WYBRALES', 'wybrales'), ('DALEJ', 'dalej'),
@@ -329,11 +333,31 @@ class PoemsBoard(gra.NarratedBoard):
 
     def reload(self, before=None):
         """The list again from the server (after Kompan: a poem may be new or changed)."""
-        def shown(result):
-            self.items, self.works = result
+        def shown(items):
+            self.items = items
+            self.fetchWorks()
             self.page = 0
             self.showList(before)
-        self._request(lambda: (kompan_client.poems(), load_works()), shown)
+        self._request(kompan_client.poems, shown)
+
+    def fetchWorks(self):
+        """The works in AbleLab Studio in the background (Wicero may be slow or
+        away). Nothing is refreshed: OPUBLIKUJ / COFNIJ PUBLIKACJĘ show up the
+        next time a poem is shown. No answer - what was known stays."""
+        self.worksAsked += 1
+        asked = self.worksAsked
+
+        def worker():
+            works = load_works()
+            wx.CallAfter(got, works)
+
+        def got(works):  # GUI thread
+            if self and asked == self.worksAsked and works is not None:
+                self.works = works
+
+        t = threading.Thread(target=worker)
+        t.daemon = True
+        t.start()
 
     def readPoem(self):
         pid = self.poem['id']

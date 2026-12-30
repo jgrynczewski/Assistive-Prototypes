@@ -267,6 +267,7 @@ DOCKER_BLAD_RE = re.compile(
 # A frame of a Python traceback: `  File "/path/x.py", line 120, in onPress`
 FRAME_RE = re.compile(r'^\s+File "([^"]+)", line (\d+), in (\S+)\s*$')
 TRACEBACK_HEAD = "Traceback (most recent call last)"
+EXTRA_LINES = 3  # lines of a message / an exception text on more lines
 STRAY_HEAD = "Exception in thread"  # threading prints it before its own traceback
 # Chained exceptions (Python 3): the traceback after it is the one that was raised
 CHAIN_LINES = ("During handling of the above exception", "The above exception was the direct cause")
@@ -296,10 +297,11 @@ def frame_place(frames, ap_dir):
     return "{0}:{1} {2}".format(shown.replace(os.sep, "/"), line, function)
 
 
-def _traceback_step(linia, state, frames):
+def _traceback_step(linia, state, frames, extra):
     """One line under an entry (not an entry itself) -> the next state;
     frames of the entry's own traceback added to `frames` (of chained ones
-    the last: emptied when a chained one starts)."""
+    the last: emptied when a chained one starts). extra - lines counted per
+    state since the entry."""
     if state is None:
         return None
     if linia.startswith(STRAY_HEAD):
@@ -319,9 +321,14 @@ def _traceback_step(linia, state, frames):
         if linia[:1].isspace():  # a source line, "[Previous line repeated ...]"
             return "frames"
         return "ended"  # its exception line
-    # "head": the rest of a message on more lines; "ended" / "chain": more lines
-    # of the exception message, empty lines around a chain line
-    return state
+    if state == "chain":
+        return state if not linia.strip() else None  # only empty lines before its Traceback
+    # "head" (the rest of a message), "ended" (more lines of the exception
+    # message): at most EXTRA_LINES - beyond that unknown, no place rather
+    # than another program's (stderr of AP's children goes to the same log)
+    seen = extra.get(state, 0) + 1
+    extra[state] = seen
+    return state if seen <= EXTRA_LINES else None
 
 
 def czytaj_log_ap(sciezka, od_dt, ap_dir=None):
@@ -336,7 +343,7 @@ def czytaj_log_ap(sciezka, od_dt, ap_dir=None):
     # own); of chained ones the last. state: None - nothing taken / done,
     # "head" - its Traceback line expected next, "frames" - reading frames,
     # "ended" - after its exception line (a chain may follow), "chain"
-    frames, state = [], None
+    frames, state, extra = [], None, {}
     if not os.path.isfile(sciezka):
         return wynik
     try:
@@ -351,7 +358,7 @@ def czytaj_log_ap(sciezka, od_dt, ap_dir=None):
                 linia = surowa.rstrip("\n")
             m = LOG_RE.match(linia)
             if not m:
-                state = _traceback_step(linia, state, frames)
+                state = _traceback_step(linia, state, frames, extra)
                 continue
             if frames:
                 wynik[-1] = wynik[-1][:3] + (frame_place(frames, ap_dir),)
@@ -366,7 +373,7 @@ def czytaj_log_ap(sciezka, od_dt, ap_dir=None):
             if dt < od_dt:
                 continue
             wynik.append((dt, poziom, m.group(3), ""))
-            state = "head"
+            state, extra = "head", {}
             frames = []
         if frames:
             wynik[-1] = wynik[-1][:3] + (frame_place(frames, ap_dir),)

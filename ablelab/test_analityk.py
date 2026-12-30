@@ -149,6 +149,18 @@ class TestLogAP(unittest.TestCase):
         self.assertEqual([w[3] for w in A.czytaj_log_ap(p, datetime(2026, 12, 26, 22, 0))],
                          ["modules/b.py:2 second"])
 
+    def test_raw_lines_of_other_programs_do_not_lend_their_traceback(self):
+        p = os.path.join(self.d, "ap.log")
+        f = open(p, "w")
+        f.write("2026-12-30 10:00:00 ERROR kompan: blad odpowiedzi\n")
+        for n in range(4):
+            f.write("(python:123): Gtk-WARNING **: %d\n" % n)
+        f.write("Traceback (most recent call last):\n")
+        f.write('  File "main.py", line 9, in run\n')
+        f.write("IOError\n")
+        f.close()
+        self.assertEqual([w[3] for w in A.czytaj_log_ap(p, datetime(2026, 12, 30, 9, 0))], [""])
+
     def test_old_entry_keeps_its_traceback_out(self):
         p = os.path.join(self.d, "ap.log")
         f = open(p, "w")

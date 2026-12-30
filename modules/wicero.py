@@ -553,8 +553,8 @@ class Notifier(wx.EvtHandler):
         startup = self.startup
 
         def active(source):
-            if source == 'ap':
-                return False  # background results: whatever module is open
+            if source == 'ap':  # background results: not over a speaking module
+                return ACTIVE or kompan.ACTIVE or notices.held()
             return ACTIVE if source == 'wicero' else kompan.ACTIVE
 
         def fetch():
@@ -581,7 +581,8 @@ class Notifier(wx.EvtHandler):
                 if not queue:
                     queue = fetch()
                     self.startup = False
-                # Results of work done in the background (e.g. a published poem)
+                # Results of work done in the background (e.g. a published poem);
+                # held ones go to self.pending like the others
                 queue += [('ap', text) for text in notices.take()]
                 for source, text in queue:
                     if active(source):  # wejscie do modulu w trakcie zapytania / czytania

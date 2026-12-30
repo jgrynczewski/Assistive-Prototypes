@@ -12,6 +12,14 @@ class NoticesTest(unittest.TestCase):
         self.assertEqual(notices.take(), [u'Pierwsza.', u'Druga.'])
         self.assertEqual(notices.take(), [])
 
+    def test_hold_and_release(self):
+        self.assertFalse(notices.held())
+        notices.hold('wiersze')
+        notices.hold('wiersze')
+        self.assertTrue(notices.held())
+        notices.release('wiersze')
+        self.assertFalse(notices.held())
+
 
 if __name__ == '__main__':
     unittest.main()

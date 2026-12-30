@@ -46,5 +46,9 @@
   "wymaga": "kompan"},
  {"id": "2026-12-26-dluzsza-przerwa-skanowania",
   "data": "2026-12-26",
-  "tekst": "Kompan i gry czekają teraz dłużej po przeczytaniu przycisku. Jest więcej czasu na naciśnięcie."}
+  "tekst": "Kompan i gry czekają teraz dłużej po przeczytaniu przycisku. Jest więcej czasu na naciśnięcie."},
+ {"id": "2026-12-30-wiersze-publikacja",
+  "data": "2026-12-30",
+  "tekst": "Swój wiersz można teraz opublikować, żeby inni mogli go przeczytać i posłuchać. Wystarczy wybrać Opublikuj przy wierszu, a publikację zawsze można cofnąć.",
+  "wymaga": "kompan"}
 ]

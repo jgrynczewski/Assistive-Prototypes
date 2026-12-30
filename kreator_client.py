@@ -25,7 +25,7 @@ TIMEOUT = 10
 _log = logging.getLogger('gra')
 
 
-def _request(method, path, body=None, base=BASE_URL):
+def _request(method, path, body=None, base=BASE_URL, timeout=TIMEOUT):
     """base - inny serwer o tych samych zasadach (kompan_client)."""
     url = base + path
     data = json.dumps(body) if body is not None else ('{}' if method == 'POST' else None)
@@ -34,7 +34,7 @@ def _request(method, path, body=None, base=BASE_URL):
     request.get_method = lambda: method
     start = time.time()
     try:
-        response = urllib2.urlopen(request, timeout=TIMEOUT)
+        response = urllib2.urlopen(request, timeout=timeout)
         result = json.loads(response.read())
         seconds = ap_log.took(start)
         _log.log(ap_log.request_level(method, seconds), '%s %s -> %s s req=%s', method, url, seconds, req)

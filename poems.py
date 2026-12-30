@@ -11,6 +11,9 @@
 - parts: a poem in parts that fit the screen, cut between stanzas, a long
   stanza between its lines - never inside a verse. The same measure as
   Kompan's reading on the server (ap-gra kompan/poczta.py parts, verses=True).
+- AbleLab Studio (ablelab-plany #61, #115): poem_work - the poem's work among
+  the user's works in Wicero (kind "poem", source = the poem's id);
+  is_published; failure_text - what the user hears when it does not work.
 """
 
 import io
@@ -38,6 +41,15 @@ PER_PAGE = 4            # gra.MAX_OPTIONS
 LINE_CHARS = 80
 PART_LINES = 10
 STANZA_GAP = 0.5
+
+
+# AbleLab Studio (Wicero functions/studio.py)
+KIND_POEM = 'poem'
+PUBLIC = 'public'
+PUBLISHED = u'Wiersz opublikowany.'
+WITHDRAWN = u'Publikacja cofnięta.'
+PUBLISH_FAILED = u'Nie udało się opublikować wiersza.'
+WITHDRAW_FAILED = u'Nie udało się cofnąć publikacji.'
 
 
 def tile_label(path=LOCAL_FILE):
@@ -108,3 +120,34 @@ def parts(text, lines=PART_LINES):
             else:
                 current = candidate
     return result + ([current] if current else []) or [u'']
+
+
+def poem_work(works, pid):
+    """The poem's work in AbleLab Studio, or None (never sent there)."""
+    for work in works or []:
+        if isinstance(work, dict) and work.get('kind') == KIND_POEM and work.get('source') == pid:
+            return work
+    return None
+
+
+def is_published(works, pid):
+    work = poem_work(works, pid)
+    return work is not None and work.get('visibility') == PUBLIC
+
+
+def failure_text(error, publishing=True):
+    """The limit of publications - the server's own words ("Dziś już 3
+    publikacje. Następna jutro."); anything else - that it did not work."""
+    message = getattr(error, 'message', None)
+    if getattr(error, 'kind', None) == 'limit' and isinstance(message, TEXT_TYPES) and message.strip():
+        return message
+    return PUBLISH_FAILED if publishing else WITHDRAW_FAILED
+
+
+def with_visibility(works, pid, work_id, visibility):
+    """The list of works after publishing / withdrawing the poem (without
+    asking Wicero again)."""
+    work = poem_work(works, pid)
+    updated = dict(work or {'kind': KIND_POEM, 'source': pid})
+    updated.update(workId=work_id, visibility=visibility)
+    return [w for w in works or [] if w is not work] + [updated]

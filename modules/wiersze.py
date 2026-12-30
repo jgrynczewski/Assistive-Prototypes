@@ -10,6 +10,11 @@ options under it, a row of fixed buttons at the bottom.
   the next page (from the last one back to the first).
 - A poem: PRZECZYTAJ (in parts with DALEJ), WYŚLIJ KOMUŚ, POPRAW Z
   KOMPANEM, USUŃ (after "Usunąć wiersz ...?" - TAK / NIE); WRÓĆ - the list.
+  In the row of fixed buttons (the 4 places for options are taken):
+  OPUBLIKUJ (after "Opublikować wiersz ...?" - TAK / NIE) or COFNIJ
+  PUBLIKACJĘ - AbleLab Studio through Wicero (ablelab-plany #61, #115):
+  Kompan gives the poem with the narrator's recording, AP sends it with the
+  device token. Shown only when Wicero answered with the user's works.
 - NAPISZ WIERSZ, POPRAW Z KOMPANEM and WYŚLIJ KOMUŚ open a Kompan
   conversation about the poem (modules/kompan.py); ZAKOŃCZ there comes back
   here, and the list is loaded again.
@@ -23,6 +28,7 @@ import wx
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import kompan_client
 import poems
+import wicero_client
 from modules import board, gra, kompan
 from modules.board import say, resume
 
@@ -36,12 +42,35 @@ SPOKEN = -1
 LIST, POEM, READING, CONFIRM = 'list', 'poem', 'reading', 'confirm'
 
 
+def load_works():
+    """The user's works in AbleLab Studio; None - Wicero did not answer (no
+    internet, no token on this computer): no OPUBLIKUJ / COFNIJ PUBLIKACJĘ."""
+    try:
+        return wicero_client.my_works()
+    except Exception as e:  # noqa - the poems work without Wicero
+        _log.warning('poems - studio works: %r', e)
+        return None
+
+
 def load():
-    """In a thread: the list of poems and the recordings of Kompan's buttons."""
+    """In a thread: the list of poems, the recordings of Kompan's buttons and
+    the user's works in AbleLab Studio."""
     health = kompan_client.health()
     for item in health.get('interface', {}).values():
         item['path'] = kompan_client.audio_file(item.get('audio'))
-    return health, kompan_client.poems()
+    return health, kompan_client.poems(), load_works()
+
+
+def publish(pid):
+    """In a thread: the poem from Kompan to AbleLab Studio, made public -> its work id."""
+    work = wicero_client.upload_poem(kompan_client.poem_for_studio(pid))
+    wicero_client.publish_work(work['workId'])
+    return work['workId']
+
+
+def withdraw(work_id):
+    wicero_client.withdraw_work(work_id)
+    return work_id
 
 
 def open_wiersze(parent, failed=None):
@@ -49,8 +78,8 @@ def open_wiersze(parent, failed=None):
     failed() - called when the board could not be loaded (parent stays)."""
 
     def on_success(result):
-        health, items = result
-        PoemsBoard(parent, health, items).Show(True)
+        health, items, works = result
+        PoemsBoard(parent, health, items, works).Show(True)
         parent.Hide()
 
     def on_error(e):
@@ -72,9 +101,11 @@ class PoemsBoard(gra.NarratedBoard):
 
     title = 'AP Wiersze'
 
-    def __init__(self, parent, health, items):
+    def __init__(self, parent, health, items, works=None):
         self.tileLabel = poems.tile_label()
         self.items = items       # poems from the server, newest first
+        self.works = works       # the user's works in AbleLab Studio; None - unknown
+        self.confirming = None   # USUN / OPUBLIKUJ - what TAK does
         self.page = 0
         self.poem = None         # the chosen poem (entry of the list)
         self.parts = []          # PRZECZYTAJ: the poem's text in parts
@@ -92,6 +123,8 @@ class PoemsBoard(gra.NarratedBoard):
 
     def bottomButtons(self):
         return [{'key': 'INNE', 'text': u'Inne wiersze'},
+                {'key': 'OPUBLIKUJ', 'text': u'Opublikuj'},
+                {'key': 'COFNIJ', 'text': u'Cofnij publikację'},
                 {'key': 'WROC', 'text': u'WRÓĆ'},
                 {'key': 'ZAKONCZ', 'text': u'ZAKOŃCZ'}]
 
@@ -158,14 +191,20 @@ class PoemsBoard(gra.NarratedBoard):
         self.setSegments(segments)
         self.startReading()
 
-    def showPoem(self):
-        """The chosen poem: its title and what to do with it."""
+    def showPoem(self, before=None):
+        """The chosen poem: its title and what to do with it; before - segments
+        first (e.g. "Wiersz opublikowany.")."""
         self.screen = POEM
+        studio = []
+        if self.works is not None:
+            studio = ['COFNIJ' if poems.is_published(self.works, self.poem['id']) else 'OPUBLIKUJ']
         self.setButtons([self._interfaceOption('PRZECZYTAJ', u'Przeczytaj'),
                          self._option('WYSLIJ', u'Wyślij komuś'),
                          self._option('POPRAW', u'Popraw z Kompanem'),
-                         self._option('USUN', u'Usuń')], ['WROC', 'ZAKONCZ'])
-        self.setSegments([spoken(u'Wiersz „%s”.' % self.poem['tytul'])])
+                         self._option('USUN', u'Usuń')], studio + ['WROC', 'ZAKONCZ'])
+        segments = list(before or [])
+        segments.append(spoken(u'Wiersz „%s”.' % self.poem['tytul'], u'\n\n' if segments else u''))
+        self.setSegments(segments)
         self.startReading()
 
     def showPart(self, index):
@@ -181,17 +220,20 @@ class PoemsBoard(gra.NarratedBoard):
         self.setSegments(segments)
         self.startReading()
 
-    def showConfirm(self):
-        """USUŃ: "Usunąć wiersz ...?" - TAK / NIE."""
+    def showConfirm(self, action):
+        """USUŃ: "Usunąć wiersz ...?", OPUBLIKUJ: "Opublikować wiersz ...?" - TAK / NIE."""
         self.screen = CONFIRM
+        self.confirming = action
+        question = {'USUN': u'Usunąć wiersz „%s”?',
+                    'OPUBLIKUJ': u'Opublikować wiersz „%s”? Każdy będzie mógł go przeczytać.'}[action]
         self.setButtons([self._option('TAK', u'Tak'), self._option('NIE', u'Nie')], ['ZAKONCZ'])
-        self.setSegments([spoken(u'Usunąć wiersz „%s”?' % self.poem['tytul'])])
+        self.setSegments([spoken(question % self.poem['tytul'])])
         self.startReading()
 
     #-------------------------------------------------------------------------
-    def _request(self, call, on_success):
-        """call() in a thread, then on_success(result); an error - a message
-        and back to the NOWE board (as in Kompan)."""
+    def _request(self, call, on_success, on_error=None):
+        """call() in a thread, then on_success(result); an error - on_error(e),
+        by default a message and back to the NOWE board (as in Kompan)."""
         if self.busy:
             return
         self.busy = True
@@ -204,18 +246,22 @@ class PoemsBoard(gra.NarratedBoard):
 
         def error(e):
             self.busy = False
-            if self:
+            if not self:
+                return
+            if on_error:
+                on_error(e)
+            else:
                 board.say_then(kompan.error_text(e), self.onExit)
 
         gra.run_in_thread(call, success, error)
 
     def reload(self, before=None):
         """The list again from the server (after Kompan: a poem may be new or changed)."""
-        def shown(items):
-            self.items = items
+        def shown(result):
+            self.items, self.works = result
             self.page = 0
             self.showList(before)
-        self._request(kompan_client.poems, shown)
+        self._request(lambda: (kompan_client.poems(), load_works()), shown)
 
     def readPoem(self):
         pid = self.poem['id']
@@ -233,6 +279,32 @@ class PoemsBoard(gra.NarratedBoard):
             self.items = items
             self.showList([spoken(u'Usunąłem wiersz.')])
         self._request(lambda: kompan_client.remove_poem(pid), shown)
+
+    def publishPoem(self):
+        pid = self.poem['id']
+
+        def shown(work_id):
+            self.works = poems.with_visibility(self.works, pid, work_id, poems.PUBLIC)
+            self.showPoem([spoken(poems.PUBLISHED)])
+
+        def failed(e):
+            self.showPoem([spoken(poems.failure_text(e))])
+        self._request(lambda: publish(pid), shown, failed)
+
+    def withdrawPoem(self):
+        pid = self.poem['id']
+        work = poems.poem_work(self.works, pid)
+        if work is None:
+            self.showPoem()
+            return
+
+        def shown(work_id):
+            self.works = poems.with_visibility(self.works, pid, work_id, 'private')
+            self.showPoem([spoken(poems.WITHDRAWN)])
+
+        def failed(e):
+            self.showPoem([spoken(poems.failure_text(e, publishing=False))])
+        self._request(lambda: withdraw(work['workId']), shown, failed)
 
     def toKompan(self, begin):
         """A Kompan conversation; its ZAKOŃCZ comes back here (Show)."""
@@ -279,7 +351,13 @@ class PoemsBoard(gra.NarratedBoard):
             pid = self.poem['id']
             self._confirm(key, lambda: self.toKompan(lambda: kompan_client.poem_start(pid)))
         elif key == 'USUN' and self.poem:
-            self._confirm(key, self.showConfirm)
+            self._confirm(key, lambda: self.showConfirm('USUN'))
+        elif key == 'OPUBLIKUJ' and self.poem and self.screen == POEM:
+            self._confirm(key, lambda: self.showConfirm('OPUBLIKUJ'))
+        elif key == 'COFNIJ' and self.poem and self.screen == POEM:
+            self._confirm(key, self.withdrawPoem)
+        elif key == 'TAK' and self.screen == CONFIRM and self.confirming == 'OPUBLIKUJ':
+            self._confirm(key, self.publishPoem)
         elif key == 'TAK' and self.screen == CONFIRM:
             self._confirm(key, self.removePoem)
         elif key == 'NIE' and self.screen == CONFIRM:

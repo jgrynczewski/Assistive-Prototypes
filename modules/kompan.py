@@ -416,7 +416,7 @@ class KompanBoard(gra.NarratedBoard):
 
     def showEntry(self, segments=None):
         """Ekran wejscia. segments - tekst zamiast "Kompan" (np. po przejrzeniu
-        wpisow albo wiadomosci)."""
+        wpisow albo wiadomosci); with the skills screen no "Kompan" header."""
         self.inMailbox = False
         self.home = self.screen = ENTRY
         options = []
@@ -428,7 +428,11 @@ class KompanBoard(gra.NarratedBoard):
         if self.mailButton:
             options.append(self._item('WIADOMOSCI', self.mailButton))
         self.setButtons(options, (['WROC'] if self.withSkills else []) + ['ZAKONCZ'])
-        self.setSegments(paragraphs(segments or [self._line('KOMPAN', u'Kompan')]))
+        if not segments and not self.withSkills:
+            segments = [self._line('KOMPAN', u'Kompan')]
+        # From the skills screen the user already is in Kompan: no header, the
+        # buttons are read at once (ablelab-plany #186)
+        self.setSegments(paragraphs(segments or []))
         self.startReading()
 
     def showMailNews(self):

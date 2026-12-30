@@ -266,6 +266,9 @@ DOCKER_BLAD_RE = re.compile(
 
 # A frame of a Python traceback: `  File "/path/x.py", line 120, in onPress`
 FRAME_RE = re.compile(r'^\s+File "([^"]+)", line (\d+), in (\S+)\s*$')
+TRACEBACK_HEAD = "Traceback (most recent call last)"
+# Chained exceptions (Python 3): the traceback after it is the one that was raised
+CHAIN_LINES = ("During handling of the above exception", "The above exception was the direct cause")
 
 
 def frame_place(frames, ap_dir):
@@ -292,6 +295,32 @@ def frame_place(frames, ap_dir):
     return "{0}:{1} {2}".format(shown.replace(os.sep, "/"), line, function)
 
 
+def _traceback_step(linia, state, frames):
+    """One line under an entry (not an entry itself) -> the next state;
+    frames of the entry's own traceback added to `frames` (of chained ones
+    the last: emptied when a chained one starts)."""
+    if state is None:
+        return None
+    if linia.startswith(TRACEBACK_HEAD):
+        if state in ("head", "chain"):
+            del frames[:]
+            return "frames"
+        return None  # another traceback, not this entry's
+    if linia.startswith(CHAIN_LINES):
+        return "chain" if state in ("frames", "ended") else None
+    if state == "frames":
+        frame = FRAME_RE.match(linia)
+        if frame:
+            frames.append(frame.groups())
+            return "frames"
+        if linia.startswith("    "):  # the source line of a frame
+            return "frames"
+        return "ended"  # its exception line
+    if state in ("ended", "chain") and not linia.strip():
+        return state  # the empty lines around a chain line
+    return None  # "head": something else first - no traceback of its own
+
+
 def czytaj_log_ap(sciezka, od_dt, ap_dir=None):
     """Zwraca liste (dt, poziom, tresc, miejsce) z poziomow WARNING+ po od_dt.
     miejsce - where an exception was raised, from the traceback under the
@@ -299,7 +328,12 @@ def czytaj_log_ap(sciezka, od_dt, ap_dir=None):
     "" without a traceback."""
     ap_dir = ap_dir or os.path.dirname(os.path.abspath(sciezka))
     wynik = []
-    frames = None  # the frames under the last entry taken, None - not taken
+    # The traceback of the last entry taken: only one that starts right under
+    # it (a stray one - e.g. printed by a thread without an entry - is not its
+    # own); of chained ones the last. state: None - nothing taken / done,
+    # "head" - its Traceback line expected next, "frames" - reading frames,
+    # "ended" - after its exception line (a chain may follow), "chain"
+    frames, state = [], None
     if not os.path.isfile(sciezka):
         return wynik
     try:
@@ -314,13 +348,11 @@ def czytaj_log_ap(sciezka, od_dt, ap_dir=None):
                 linia = surowa.rstrip("\n")
             m = LOG_RE.match(linia)
             if not m:
-                frame = FRAME_RE.match(linia) if frames is not None else None
-                if frame:
-                    frames.append(frame.groups())
+                state = _traceback_step(linia, state, frames)
                 continue
             if frames:
                 wynik[-1] = wynik[-1][:3] + (frame_place(frames, ap_dir),)
-            frames = None
+            frames, state = [], None
             poziom = m.group(2)
             if poziom not in POZIOMY:
                 continue
@@ -331,6 +363,7 @@ def czytaj_log_ap(sciezka, od_dt, ap_dir=None):
             if dt < od_dt:
                 continue
             wynik.append((dt, poziom, m.group(3), ""))
+            state = "head"
             frames = []
         if frames:
             wynik[-1] = wynik[-1][:3] + (frame_place(frames, ap_dir),)

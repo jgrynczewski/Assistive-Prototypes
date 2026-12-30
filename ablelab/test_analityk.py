@@ -89,6 +89,45 @@ class TestLogAP(unittest.TestCase):
         for private in ("Kowalski", "int(text)", "invalid literal", self.d):
             self.assertNotIn(private, summary)
 
+    def test_a_stray_traceback_is_not_the_entrys(self):
+        # a thread prints its traceback without an entry: not the WARNING's place
+        p = os.path.join(self.d, "ap.log")
+        f = open(p, "w")
+        f.write("2026-12-26 22:41:00 WARNING wolno\n")
+        f.write("Exception in thread Thread-3:\n")
+        f.write("Traceback (most recent call last):\n")
+        f.write('  File "modules/radio.py", line 9, in run\n')
+        f.write("IOError: x\n")
+        f.write("2026-12-26 22:42:00 ERROR blad\n")
+        f.write("Traceback (most recent call last):\n")
+        f.write('  File "modules/kompan.py", line 5, in onPress\n')
+        f.write("KeyError: 'x'\n")
+        f.write("Exception in thread Thread-4:\n")
+        f.write("Traceback (most recent call last):\n")
+        f.write('  File "modules/tv.py", line 7, in run\n')
+        f.write("IOError: y\n")
+        f.close()
+        self.assertEqual([w[3] for w in A.czytaj_log_ap(p, datetime(2026, 12, 26, 22, 0))],
+                         ["", "modules/kompan.py:5 onPress"])
+
+    def test_of_chained_tracebacks_the_last_one(self):
+        p = os.path.join(self.d, "ap.log")
+        f = open(p, "w")
+        f.write("2026-12-26 22:42:00 ERROR blad\n")
+        f.write("Traceback (most recent call last):\n")
+        f.write('  File "modules/a.py", line 1, in first\n')
+        f.write("KeyError: 'x'\n")
+        f.write("\n")
+        f.write("During handling of the above exception, another exception occurred:\n")
+        f.write("\n")
+        f.write("Traceback (most recent call last):\n")
+        f.write('  File "modules/b.py", line 2, in second\n')
+        f.write("    raise ValueError()\n")
+        f.write("ValueError\n")
+        f.close()
+        self.assertEqual([w[3] for w in A.czytaj_log_ap(p, datetime(2026, 12, 26, 22, 0))],
+                         ["modules/b.py:2 second"])
+
     def test_old_entry_keeps_its_traceback_out(self):
         p = os.path.join(self.d, "ap.log")
         f = open(p, "w")

@@ -721,10 +721,22 @@ def zbuduj_skrot(grupy, koszty_modelu, koszty_suma, delta_h):
 def wniosek_heurystyczny(grupy):
     """Bez AI: krotkie propozycje na podstawie grup."""
     prop = []
-    for g in grupy[:3]:
-        miejsce = " w {0}".format(g["miejsce"]) if g.get("miejsce") else ""
+    # Top 3 messages, not places: one message from many places is one line
+    razem, kolejnosc = {}, []
+    for g in grupy:
+        k = (g["zrodlo"], g["poziom"], g["podpis"])
+        if k not in razem:
+            razem[k] = {"liczba": 0, "miejsca": []}
+            kolejnosc.append(k)
+        razem[k]["liczba"] += g["liczba"]
+        if g.get("miejsce"):
+            razem[k]["miejsca"].append("{0} x{1}".format(g["miejsce"], g["liczba"]))
+    kolejnosc.sort(key=lambda k: razem[k]["liczba"], reverse=True)
+    for zrodlo, poziom, podpis_ in kolejnosc[:3]:
+        r = razem[(zrodlo, poziom, podpis_)]
+        miejsca = "; w " + ", ".join(r["miejsca"]) if r["miejsca"] else ""
         prop.append("- Zbadac: {0} ({1} x{2}{4}) - {3}".format(
-            g["podpis"][:120], g["zrodlo"], g["liczba"], g["poziom"], miejsce))
+            podpis_[:120], zrodlo, r["liczba"], poziom, miejsca))
     if not prop:
         return "Brak sygnalow wymagajacych uwagi."
     return "\n".join(prop)

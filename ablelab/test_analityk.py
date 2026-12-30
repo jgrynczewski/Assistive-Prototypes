@@ -155,7 +155,9 @@ class TestLogAP(unittest.TestCase):
         grupy = A.grupuj(zdarzenia, set(), 3)
         self.assertEqual(sorted((g["miejsce"], g["liczba"]) for g in grupy),
                          [("modules/kompan.py:5 a", 2), ("modules/radio.py:9 b", 1)])
-        self.assertIn("x2 w modules/kompan.py:5 a", A.wniosek_heurystyczny(grupy))
+        wniosek = A.wniosek_heurystyczny(grupy)
+        self.assertIn("(ap.log x3; w modules/kompan.py:5 a x2, modules/radio.py:9 b x1)", wniosek)
+        self.assertEqual(wniosek.count("Zbadac"), 1)  # one message - one line
         self.assertEqual(A.grupuj(zdarzenia[:2], set(), 3), [])  # 2 together - below
 
     def test_a_long_chain_still_gives_the_last(self):

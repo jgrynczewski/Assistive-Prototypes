@@ -21,12 +21,13 @@ options under it, a row of fixed buttons at the bottom.
 The poems have no recordings: titles and texts are read by milena.
 """
 
-import os, sys, logging
+import os, sys, logging, threading
 
 import wx
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import kompan_client
+import notices
 import poems
 import wicero_client
 from modules import board, gra, kompan
@@ -66,6 +67,50 @@ def publish(pid):
     work = wicero_client.upload_poem(kompan_client.poem_for_studio(pid))
     wicero_client.publish_work(work['workId'])
     return work['workId']
+
+
+PUBLISHING = set()   # ids of poems being published in the background (this AP run)
+_board = [None]      # the open PoemsBoard, if any - told when a publication ends
+PUBLISHING_TEXT = u'Publikuję wiersz. Powiem Ci, kiedy inni będą mogli go przeczytać.'
+STILL_PUBLISHING = u'Ten wiersz jeszcze się publikuje.'
+
+
+def publish_in_background(pid, title):
+    """OPUBLIKUJ -> TAK: the poem goes to AbleLab Studio in a thread; the user
+    goes on. The result is said by the background announcer (notices). The
+    error is kept as it is (gra.run_in_thread would turn the limit of
+    publications into a plain server error)."""
+    PUBLISHING.add(pid)
+
+    def worker():
+        try:
+            work_id = publish(pid)
+        except Exception as e:  # noqa - any failure is said, AP goes on
+            _log.warning('poems - publish %s: %r', pid, e)
+            wx.CallAfter(finished, None, e)
+            return
+        wx.CallAfter(finished, work_id, None)
+
+    def finished(work_id, error):
+        PUBLISHING.discard(pid)
+        board_ = _board[0]
+        if work_id is not None:
+            if board_:
+                board_.works = poems.with_visibility(board_.works, pid, work_id, poems.PUBLIC)
+            notices.add(u'Wiersz „%s” mogą już czytać inni w AbleLab Studio.' % title)
+        else:
+            text = poems.failure_text(error)
+            if text == poems.PUBLISH_FAILED:
+                text = u'Nie udało się opublikować wiersza „%s”. Spróbuj później.' % title
+            else:  # the limit - the server's own words
+                text = u'Wiersz „%s” nie został opublikowany. %s' % (title, text)
+            notices.add(text)
+        if board_ and board_.screen == POEM and board_.poem and board_.poem['id'] == pid:
+            board_.showPoem()  # OPUBLIKUJ / COFNIJ PUBLIKACJĘ instead of "Publikuję…"
+
+    t = threading.Thread(target=worker)
+    t.daemon = True
+    t.start()
 
 
 def withdraw(work_id):
@@ -112,6 +157,7 @@ class PoemsBoard(gra.NarratedBoard):
         self.part = 0
         self.screen = None
         self.shownOnce = False
+        _board[0] = self
         gra.NarratedBoard.__init__(self, parent, health.get('interface', {}),
                                    [('WROC', 'wroc'), ('ZAKONCZ', 'zakoncz'),
                                     ('WYBRALES', 'wybrales'), ('DALEJ', 'dalej'),
@@ -125,6 +171,7 @@ class PoemsBoard(gra.NarratedBoard):
         return [{'key': 'INNE', 'text': u'Inne wiersze'},
                 {'key': 'OPUBLIKUJ', 'text': u'Opublikuj'},
                 {'key': 'COFNIJ', 'text': u'Cofnij publikację'},
+                {'key': 'PUBLIKUJE', 'text': u'Publikuję…'},
                 {'key': 'WROC', 'text': u'WRÓĆ'},
                 {'key': 'ZAKONCZ', 'text': u'ZAKOŃCZ'}]
 
@@ -197,7 +244,10 @@ class PoemsBoard(gra.NarratedBoard):
         self.screen = POEM
         studio = []
         if self.works is not None:
-            studio = ['COFNIJ' if poems.is_published(self.works, self.poem['id']) else 'OPUBLIKUJ']
+            if self.poem['id'] in PUBLISHING:
+                studio = ['PUBLIKUJE']
+            else:
+                studio = ['COFNIJ' if poems.is_published(self.works, self.poem['id']) else 'OPUBLIKUJ']
         self.setButtons([self._interfaceOption('PRZECZYTAJ', u'Przeczytaj'),
                          self._option('WYSLIJ', u'Wyślij komuś'),
                          self._option('POPRAW', u'Popraw z Kompanem'),
@@ -281,15 +331,9 @@ class PoemsBoard(gra.NarratedBoard):
         self._request(lambda: kompan_client.remove_poem(pid), shown)
 
     def publishPoem(self):
-        pid = self.poem['id']
-
-        def shown(work_id):
-            self.works = poems.with_visibility(self.works, pid, work_id, poems.PUBLIC)
-            self.showPoem([spoken(poems.PUBLISHED)])
-
-        def failed(e):
-            self.showPoem([spoken(poems.failure_text(e))])
-        self._request(lambda: publish(pid), shown, failed)
+        """In the background (publish_in_background): said at once, the user goes on."""
+        publish_in_background(self.poem['id'], self.poem['tytul'])
+        self.showPoem([spoken(PUBLISHING_TEXT)])
 
     def withdrawPoem(self):
         pid = self.poem['id']
@@ -318,6 +362,11 @@ class PoemsBoard(gra.NarratedBoard):
             wx.CallAfter(lambda: self and self.reload())
         self.shownOnce = self.shownOnce or show
         return result
+
+    def onExit(self):
+        if _board[0] is self:
+            _board[0] = None
+        gra.NarratedBoard.onExit(self)
 
     #-------------------------------------------------------------------------
     def onSelect(self, key):
@@ -354,6 +403,8 @@ class PoemsBoard(gra.NarratedBoard):
             self._confirm(key, lambda: self.showConfirm('USUN'))
         elif key == 'OPUBLIKUJ' and self.poem and self.screen == POEM:
             self._confirm(key, lambda: self.showConfirm('OPUBLIKUJ'))
+        elif key == 'PUBLIKUJE' and self.poem and self.screen == POEM:
+            self._confirm(key, lambda: self.showPoem([spoken(STILL_PUBLISHING)]))
         elif key == 'COFNIJ' and self.poem and self.screen == POEM:
             self._confirm(key, self.withdrawPoem)
         elif key == 'TAK' and self.screen == CONFIRM and self.confirming == 'OPUBLIKUJ':

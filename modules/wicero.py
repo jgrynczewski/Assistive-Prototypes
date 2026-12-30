@@ -26,6 +26,7 @@ import wx
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import wicero_client
 import kompan_client
+import notices
 from modules import youtube2, board, background, kompan
 # Wspolne z modulem Gra (modules/board.py); nazwy zostaja - uzywaja ich
 # nowe.py (wicero.say) i youtube2.py (PRZESLIJ)
@@ -552,6 +553,8 @@ class Notifier(wx.EvtHandler):
         startup = self.startup
 
         def active(source):
+            if source == 'ap':
+                return False  # background results: whatever module is open
             return ACTIVE if source == 'wicero' else kompan.ACTIVE
 
         def fetch():
@@ -578,6 +581,8 @@ class Notifier(wx.EvtHandler):
                 if not queue:
                     queue = fetch()
                     self.startup = False
+                # Results of work done in the background (e.g. a published poem)
+                queue += [('ap', text) for text in notices.take()]
                 for source, text in queue:
                     if active(source):  # wejscie do modulu w trakcie zapytania / czytania
                         self.pending.append((source, text))

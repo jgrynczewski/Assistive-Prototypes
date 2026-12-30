@@ -26,6 +26,7 @@ import wx
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import wicero_client
 import kompan_client
+import paging
 from modules import youtube2, board, background, kompan
 # Wspolne z modulem Gra (modules/board.py); nazwy zostaja - uzywaja ich
 # nowe.py (wicero.say) i youtube2.py (PRZESLIJ)
@@ -36,7 +37,7 @@ _log = logging.getLogger('wicero')
 VIEWED_FRACTION = 0.85              # obejrzany = 85% dlugosci (jak _isRealEnd w youtube2)
 NOTIFY_FIRST_DELAY = 15 * 1000      # pierwsze sprawdzenie po starcie AP [ms]
 NOTIFY_INTERVAL = 60 * 1000         # kolejne co minute [ms]
-MAX_SENDERS = 5                     # plansza 2x3: 5 nadawcow + POWROT (stronicowanie - pozniej)
+MAX_SENDERS = 5                     # plansza 2x3: 5 nadawcow + POWROT; wiecej - strony (INNE OSOBY)
 
 # Modul Wicero otwarty (od planszy nadawcow do wyjscia z niej) - Notifier
 # wtedy nie oglasza: ani w trakcie filmu, ani przy czytaniu komentarza (T10)
@@ -102,17 +103,47 @@ class Board(board.Board):
 
 #=============================================================================
 class SendersBoard(Board):
-    """Nadawcy (imiona) + POWROT."""
+    """Nadawcy (imiona) + POWROT. More than MAX_SENDERS people: pages of 4
+    and INNE OSOBY - the next page, from the last back to the first
+    (ablelab-plany #127). A page change only relabels the buttons; scanning
+    is untouched."""
 
     def __init__(self, parent, senders):
         global ACTIVE
         ACTIVE = True
         background.pause('wicero')  # film YouTube w tle czeka (wznowienie w onExit)
-        self.senders = dict(('S%d' % i, s) for i, s in enumerate(senders[:MAX_SENDERS]))
-        buttons = [{'key': 'S%d' % i, 'text': s['name'], 'speech': s.get('say', s['name'])}
-                   for i, s in enumerate(senders[:MAX_SENDERS])]
+        self.senders = dict(('S%d' % i, s) for i, s in enumerate(senders))
+        self.pages = paging.pages(['S%d' % i for i in range(len(senders))], MAX_SENDERS)
+        self.page = 0
+        buttons = [{'key': key, 'text': self.senders[key]['name'],
+                    'speech': self.senders[key].get('say', self.senders[key]['name'])}
+                   for key in self.pages[0]]
+        if len(self.pages) > 1:
+            buttons.append({'key': 'INNE', 'text': u'INNE OSOBY', 'speech': u'Inne osoby'})
         Board.__init__(self, parent, _fill(buttons, 6))
         self.shown = False
+
+    def showPage(self, page):
+        """The people of `page` on the first MAX_SENDERS - 1 places (the
+        first page is always full, so they are all text buttons); a short
+        last page - empty places (PUSTE)."""
+        self.page = page % len(self.pages)
+        keys = self.pages[self.page]
+        for place in range(MAX_SENDERS - 1):
+            b = self.buttonWindows[place]
+            if place < len(keys):
+                key = keys[place]
+                sender = self.senders[key]
+                b.SetLabel(sender['name'])
+                self.speech[key] = sender.get('say', sender['name'])
+            else:
+                key = 'PUSTE'
+                b.SetLabel(u'')
+            b.SetName(key)  # _voice reads the button by its name
+            self.labels[place] = key
+            b.Refresh()
+        self._clearHighlight()
+        self.Layout()
 
     def Show(self, show=True):
         # Powrot z planszy typow / filmu (onExit dziecka): liczby nowych mogly
@@ -141,6 +172,10 @@ class SendersBoard(Board):
         background.resume('wicero')
 
     def onSelect(self, key):
+        if key == 'INNE':
+            # Scanning goes on from the start (reset before onSelect)
+            self.showPage(self.page + 1)
+            return
         self.stoper.Stop()
         TypesBoard(self, self.senders[key]).Show(True)
         self.Hide()

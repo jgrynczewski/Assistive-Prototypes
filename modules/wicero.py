@@ -177,8 +177,11 @@ class SendersBoard(Board):
             # page), then scanning goes on from the start (reset before onSelect)
             self.stoper.Stop()
             self.showPage(self.page + 1)
-            say_then(u'Strona %d z %d.' % (self.page + 1, len(self.pages)),
-                     lambda: self and _resume(self))
+            text = u'Strona %d z %d.' % (self.page + 1, len(self.pages))
+            # After one scanning step: "Inne osoby" read at the press is over (say()
+            # does not wait, two milena voices would overlap)
+            wx.CallLater(self.timeGap, lambda: self and say_then(
+                text, lambda: self and _resume(self)))
             return
         self.stoper.Stop()
         TypesBoard(self, self.senders[key]).Show(True)

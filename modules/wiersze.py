@@ -21,7 +21,7 @@ options under it, a row of fixed buttons at the bottom.
 The poems have no recordings: titles and texts are read by milena.
 """
 
-import os, sys, logging, threading
+import os, sys, logging, threading, time
 
 import wx
 
@@ -66,8 +66,27 @@ def load():
 def publish(pid):
     """In a thread: the poem from Kompan to AbleLab Studio, made public -> its work id."""
     work = wicero_client.upload_poem(kompan_client.poem_for_studio(pid))
-    wicero_client.publish_work(work['workId'])
+    try:
+        wicero_client.publish_work(work['workId'])
+    except Exception as e:
+        e.uploaded_work = work['workId']  # sent; only publishing failed (maybe only its answer)
+        raise
     return work['workId']
+
+
+RECHECKS = 3          # a lost answer of publish_work: ask Wicero this many times...
+RECHECK_PAUSE = 3     # ...every this many seconds
+
+
+def public_after_all(work_id):
+    """In a thread: True - the work turned out public (only the answer was lost)."""
+    for _ in range(RECHECKS):
+        time.sleep(RECHECK_PAUSE)
+        for work in load_works() or []:
+            if isinstance(work, dict) and work.get('workId') == work_id:
+                if work.get('visibility') == poems.PUBLIC:
+                    return True
+    return False
 
 
 def update(pid):
@@ -93,7 +112,8 @@ PUBLISHING = set()   # ids of poems being published now
 PUBLISHED = {}       # pid -> work id, published in this AP run; laid over the
                      # works from Wicero when shown, so a reload with an older
                      # answer does not lose it (withdrawing removes the entry)
-HIDDEN = {}          # pid -> work id, found private when sending a new version
+HIDDEN = {}          # pid -> (work id, time), found private when sending a new
+                     # version; until a fresher answer of Wicero (fetchWorks)
 PUBLISHING_TEXT = u'Publikuję wiersz. Powiem Ci, kiedy inni będą mogli go przeczytać.'
 STILL_PUBLISHING = u'Ten wiersz jeszcze się publikuje.'
 UPDATING_TEXT = u'Wysyłam nową wersję. Powiem Ci, kiedy inni będą ją widzieć.'
@@ -107,7 +127,7 @@ def with_published(works):
         return None
     for pid, work_id in PUBLISHED.items():
         works = poems.with_visibility(works, pid, work_id, poems.PUBLIC)
-    for pid, work_id in HIDDEN.items():
+    for pid, (work_id, _) in HIDDEN.items():
         works = poems.with_visibility(works, pid, work_id, 'private')
     return works
 
@@ -129,13 +149,13 @@ def publish_in_background(pid, title, new_version=False):
         except Exception as e:  # noqa - any failure is said, AP goes on
             _log.warning('poems - publish %s: %r', pid, e)
             work_id = None
-            if not new_version and poems.failure_text(e) == poems.PUBLISH_FAILED:
-                # Not the limit - maybe only the answer was lost (the server
-                # published it): ask once more before saying it did not work
-                work = poems.poem_work(load_works(), pid)
-                if work and work.get('visibility') == poems.PUBLIC:
+            uploaded = getattr(e, 'uploaded_work', None)
+            if uploaded and poems.failure_text(e) == poems.PUBLISH_FAILED:
+                # Sent, then publishing failed but not on the limit - maybe only
+                # the answer was lost: ask again before saying it did not work
+                if public_after_all(uploaded):
                     _log.info('poems - publish %s: public after all', pid)
-                    work_id = work.get('workId')
+                    work_id = uploaded
             if work_id is None:
                 wx.CallAfter(finished, None, e)
                 return
@@ -145,7 +165,7 @@ def publish_in_background(pid, title, new_version=False):
         PUBLISHING.discard(pid)
         if isinstance(work_id, NotPublic):
             PUBLISHED.pop(pid, None)
-            HIDDEN[pid] = work_id.work_id
+            HIDDEN[pid] = (work_id.work_id, time.time())
             text = (u'Nowa wersja wiersza „%s” jest w AbleLab Studio, '
                     u'ale wiersz nie jest teraz opublikowany.' % title)
         elif work_id is not None:
@@ -411,6 +431,8 @@ class PoemsBoard(gra.NarratedBoard):
         self.worksAsked += 1
         asked = self.worksAsked
 
+        started = time.time()
+
         def worker():
             works = load_works()
             wx.CallAfter(got, works)
@@ -418,6 +440,8 @@ class PoemsBoard(gra.NarratedBoard):
         def got(works):  # GUI thread
             if self and asked == self.worksAsked and works is not None:
                 self.works = works
+                for pid in [p for p, (_, at) in HIDDEN.items() if at < started]:
+                    del HIDDEN[pid]  # Wicero asked after it - its answer counts
 
         t = threading.Thread(target=worker)
         t.daemon = True

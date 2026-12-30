@@ -128,8 +128,17 @@ def publish_in_background(pid, title, new_version=False):
             work_id = update(pid) if new_version else publish(pid)
         except Exception as e:  # noqa - any failure is said, AP goes on
             _log.warning('poems - publish %s: %r', pid, e)
-            wx.CallAfter(finished, None, e)
-            return
+            work_id = None
+            if not new_version and poems.failure_text(e) == poems.PUBLISH_FAILED:
+                # Not the limit - maybe only the answer was lost (the server
+                # published it): ask once more before saying it did not work
+                work = poems.poem_work(load_works(), pid)
+                if work and work.get('visibility') == poems.PUBLIC:
+                    _log.info('poems - publish %s: public after all', pid)
+                    work_id = work.get('workId')
+            if work_id is None:
+                wx.CallAfter(finished, None, e)
+                return
         wx.CallAfter(finished, work_id, None)
 
     def finished(work_id, error):  # GUI thread

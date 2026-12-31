@@ -13,6 +13,8 @@ Token urzadzenia: plik .wicero_token w katalogu AP (jedna linia, z ekranu
 Bledy zglaszane jako WiceroError z polem kind:
   'offline' - brak internetu / serwer nie odpowiada
   'token'   - brak pliku tokenu albo serwer go nie uznal
+  'limit'   - AbleLab Studio: limit publikacji (HTTP 429); message - tekst serwera
+            do przeczytania ("Dzis juz 3 publikacje. Nastepna jutro.")
   'server'  - inny blad serwera (szczegoly w wicero.log)
 """
 
@@ -33,6 +35,8 @@ except ImportError:  # Python 3 (testy)
 BASE_URL = 'https://europe-central2-wicero-d9a70.cloudfunctions.net/api'
 # Pierwsze zapytanie po przerwie budzi funkcje (cold start, 2-5 s)
 TIMEOUT = 20
+# A poem for AbleLab Studio carries the narrator's mp3 (up to 5 MB)
+UPLOAD_TIMEOUT = 120
 
 AP_DIR = os.path.dirname(os.path.abspath(__file__))
 TOKEN_FILE = os.path.join(AP_DIR, '.wicero_token')
@@ -61,7 +65,14 @@ def _token():
     return token
 
 
-def _call(method, endpoint, params=None, body=None):
+def _loggable(body):
+    """The body for the log: a recording (base64) only as its length."""
+    if isinstance(body, dict) and body.get('audio'):
+        return dict(body, audio='<%d chars>' % len(body['audio']))
+    return body
+
+
+def _call(method, endpoint, params=None, body=None, timeout=TIMEOUT):
     url = BASE_URL + '/' + endpoint
     if params:
         url += '?' + urlencode(params)
@@ -71,12 +82,12 @@ def _call(method, endpoint, params=None, body=None):
     if data is not None:
         headers['Content-Type'] = 'application/json'
 
-    _log.info('REQUEST %s %s body=%s req=%s', method, url, json.dumps(body), rid)
+    _log.info('REQUEST %s %s body=%s req=%s', method, url, json.dumps(_loggable(body)), rid)
     req = _request.Request(url, data, headers)
     req.get_method = lambda: method
     start = time.time()
     try:
-        response = _request.urlopen(req, timeout=TIMEOUT)
+        response = _request.urlopen(req, timeout=timeout)
         result = json.loads(response.read().decode('utf-8'))
         _log.info('RESPONSE %s %s -> %s req=%s s=%s', method, endpoint, json.dumps(result), rid,
                   ap_log.took(start))
@@ -90,6 +101,8 @@ def _call(method, endpoint, params=None, body=None):
                    ap_log.took(start))
         if e.code == 401:
             raise WiceroError('token', 'Nieprawidlowy token')
+        if e.code == 429 and error:
+            raise WiceroError('limit', error)
         raise WiceroError('server', 'HTTP %d' % e.code)
     except Exception as e:
         # URLError, timeout, SSL - z punktu widzenia uzytkownika: brak polaczenia
@@ -162,3 +175,27 @@ def get_notifications(startup=False):
     kazdego urzadzenia. startup=True przy starcie AP - wymusza przypomnienie
     o nieotwartych."""
     return _call('POST', 'v1/notifications', body={'startup': startup})['say']
+
+
+# --- AbleLab Studio: the user's poems (ablelab-plany #61, #115) -------------
+
+def my_works():
+    """The user's works in AbleLab Studio: [{"workId", "kind", "source",
+    "visibility", ...}] - a poem has kind "poem" and source = its id in Kompan."""
+    return _call('GET', 'v1/studio/works')['works']
+
+
+def upload_poem(poem):
+    """{"source", "title", "text", "audio"} from Kompan (kompan_client.poem_for_studio):
+    a new private work, or new files of the poem's work -> {"workId", ...}."""
+    return _call('POST', 'v1/studio/poems', body=poem, timeout=UPLOAD_TIMEOUT)
+
+
+def publish_work(work_id):
+    """The work becomes public; the limit of publications - WiceroError('limit')."""
+    return _call('POST', 'v1/studio/works/%s/publish' % work_id, body={})
+
+
+def withdraw_work(work_id):
+    """The work is hidden again (nothing is deleted)."""
+    return _call('POST', 'v1/studio/works/%s/withdraw' % work_id, body={})

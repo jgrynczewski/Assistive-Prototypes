@@ -19,8 +19,12 @@ import kreator_client
 BASE_URL = os.environ.get('AP_KOMPAN_URL', 'http://localhost:8768')
 
 
-def _request(method, path, body=None):
-    return kreator_client._request(method, path, body, BASE_URL)
+# A poem for AbleLab Studio: Piper records the whole poem first
+STUDIO_TIMEOUT = 60
+
+
+def _request(method, path, body=None, timeout=kreator_client.TIMEOUT):
+    return kreator_client._request(method, path, body, BASE_URL, timeout)
 
 
 def health():
@@ -132,3 +136,9 @@ def remove_poem(pid):
     """USUŃ after Tak: the server keeps the file in wiersze/usuniete/; returns
     the list like poems()."""
     return _request('POST', '/v1/kompan/wiersze/%s/usun' % pid)['wiersze']
+
+
+def poem_for_studio(pid):
+    """A poem ready for AbleLab Studio: {"source", "title", "text", "audio"}
+    (the narrator's mp3 in base64 or None) - AP sends it to Wicero as it is."""
+    return _request('GET', '/v1/kompan/wiersze/%s/studio' % pid, timeout=STUDIO_TIMEOUT)

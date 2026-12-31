@@ -26,6 +26,7 @@ import wx
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import wicero_client
 import kompan_client
+import notices
 import paging
 from modules import youtube2, board, background, kompan
 # Wspolne z modulem Gra (modules/board.py); nazwy zostaja - uzywaja ich
@@ -565,6 +566,7 @@ class Notifier(wx.EvtHandler):
         self.timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self._tick, self.timer)
         self.timer.Start(NOTIFY_FIRST_DELAY, oneShot=True)
+        notices.reader_started()  # background results are said by this announcer
 
     def _lock(self):
         """Blokada na czas zycia procesu (zwalniana przez system przy jego koncu)."""
@@ -594,6 +596,8 @@ class Notifier(wx.EvtHandler):
         startup = self.startup
 
         def active(source):
+            if source == 'ap':  # background results: not over a speaking module
+                return ACTIVE or kompan.ACTIVE or notices.held()
             return ACTIVE if source == 'wicero' else kompan.ACTIVE
 
         def fetch():
@@ -620,9 +624,17 @@ class Notifier(wx.EvtHandler):
                 if not queue:
                     queue = fetch()
                     self.startup = False
+                # Results of work done in the background (e.g. a published poem).
+                # Held ones stay in notices, never in self.pending - pending
+                # stops fetch(), and Wicero / Kompan must still be announced
+                if not active('ap'):
+                    queue += [('ap', text) for text in notices.take()]
                 for source, text in queue:
                     if active(source):  # wejscie do modulu w trakcie zapytania / czytania
-                        self.pending.append((source, text))
+                        if source == 'ap':
+                            notices.add(text)
+                        else:
+                            self.pending.append((source, text))
                         continue
                     say(text, wait=True)
             finally:

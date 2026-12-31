@@ -82,5 +82,9 @@
  {"id": "2026-12-29-kompan-co-robimy",
   "data": "2026-12-29",
   "tekst": "Kompan pyta teraz na początku: co robimy? Rozmowa, wiadomości, wiersze i gry są w jednym miejscu.",
+  "wymaga": "kompan"},
+ {"id": "2026-12-30-wiersze-publikacja",
+  "data": "2026-12-30",
+  "tekst": "Swój wiersz można teraz opublikować, żeby inni mogli go przeczytać i posłuchać. Wystarczy wybrać Opublikuj przy wierszu, a publikację zawsze można cofnąć.",
   "wymaga": "kompan"}
 ]

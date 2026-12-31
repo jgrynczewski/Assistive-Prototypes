@@ -79,5 +79,43 @@ class PartsTest(unittest.TestCase):
         self.assertEqual(poems.parts(None), [u''])
 
 
+class StudioTest(unittest.TestCase):
+    """AbleLab Studio: the poem's work among the user's works (#115)."""
+    WORKS = [{'workId': 'g1', 'kind': 'game', 'source': 'w1', 'visibility': 'public'},
+             {'workId': 'p1', 'kind': 'poem', 'source': 'w1', 'visibility': 'public', 'title': u'Jesień'},
+             {'workId': 'p2', 'kind': 'poem', 'source': 'w2', 'visibility': 'private'}]
+
+    def test_the_poem_work_by_its_kind_and_source(self):
+        self.assertEqual(poems.poem_work(self.WORKS, 'w1')['workId'], 'p1')
+        self.assertIsNone(poems.poem_work(self.WORKS, 'w3'))
+        self.assertIsNone(poems.poem_work(None, 'w1'))
+        self.assertIsNone(poems.poem_work(['zle', 5], 'w1'))
+
+    def test_published_only_when_public(self):
+        self.assertTrue(poems.is_published(self.WORKS, 'w1'))
+        self.assertFalse(poems.is_published(self.WORKS, 'w2'))
+        self.assertFalse(poems.is_published(self.WORKS, 'w3'))
+
+    def test_after_publishing_and_withdrawing(self):
+        works = poems.with_visibility(self.WORKS, 'w3', 'p3', 'public')
+        self.assertTrue(poems.is_published(works, 'w3'))
+        works = poems.with_visibility(works, 'w1', 'p1', 'private')
+        self.assertFalse(poems.is_published(works, 'w1'))
+        self.assertEqual(poems.poem_work(works, 'w1')['title'], u'Jesień')
+        self.assertEqual(len(works), 4)
+        self.assertTrue(poems.is_published(poems.with_visibility(None, 'w1', 'p1', 'public'), 'w1'))
+
+    def test_the_limit_in_the_servers_words_otherwise_a_plain_failure(self):
+        class Error(Exception):
+            def __init__(self, kind, message):
+                Exception.__init__(self, message)
+                self.kind, self.message = kind, message
+        limit = u'Dziś już 3 publikacje. Następna jutro.'
+        self.assertEqual(poems.failure_text(Error('limit', limit)), limit)
+        self.assertEqual(poems.failure_text(Error('limit', u' ')), poems.PUBLISH_FAILED)
+        self.assertEqual(poems.failure_text(Error('offline', u'x')), poems.PUBLISH_FAILED)
+        self.assertEqual(poems.failure_text(ValueError('x'), publishing=False), poems.WITHDRAW_FAILED)
+
+
 if __name__ == '__main__':
     unittest.main()

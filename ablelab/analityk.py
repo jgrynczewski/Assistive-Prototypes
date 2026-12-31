@@ -264,9 +264,87 @@ DOCKER_BLAD_RE = re.compile(
 )
 
 
-def czytaj_log_ap(sciezka, od_dt):
-    """Zwraca liste (dt, poziom, tresc) z poziomow WARNING+ po od_dt."""
+# A frame of a Python traceback: `  File "/path/x.py", line 120, in onPress`
+FRAME_RE = re.compile(r'^\s+File "([^"]+)", line (\d+), in (\S+)\s*$')
+TRACEBACK_HEAD = "Traceback (most recent call last)"
+EXTRA_LINES = 3  # lines of a message / an exception text on more lines
+STRAY_HEAD = "Exception in thread"  # threading prints it before its own traceback
+# Chained exceptions (Python 3): the traceback after it is the one that was raised
+CHAIN_LINES = ("During handling of the above exception", "The above exception was the direct cause")
+
+
+def frame_place(frames, ap_dir):
+    """The place of an exception from its traceback frames [(path, line,
+    function)]: "modules/x.py:120 onPress" - the last frame in the AP folder
+    (relative path), else the last one with the file name only (a library).
+    Only the path, the number and the name: no message, no source line
+    (watki/logi.md, rule 4). "" - no frames."""
+    if not frames:
+        return ""
+    root = os.path.normpath(ap_dir) + os.sep if ap_dir else None
+
+    def inside(path):
+        return not os.path.isabs(path) or (root is not None and os.path.normpath(path).startswith(root))
+
+    own = [f for f in frames if inside(f[0])]
+    path, line, function = (own or frames)[-1]
+    if not own:
+        shown = os.path.basename(path)
+    elif os.path.isabs(path):
+        shown = os.path.normpath(path)[len(root):]
+    else:
+        shown = os.path.normpath(path)
+    return "{0}:{1} {2}".format(shown.replace(os.sep, "/"), line, function)
+
+
+def _traceback_step(linia, state, frames, extra):
+    """One line under an entry (not an entry itself) -> the next state;
+    frames of the entry's own traceback added to `frames` (of chained ones
+    the last: emptied when a chained one starts). extra - lines counted per
+    state since the entry."""
+    if state is None:
+        return None
+    if linia.startswith(STRAY_HEAD):
+        return None  # a thread's own traceback follows - not this entry's
+    if linia.startswith(TRACEBACK_HEAD):
+        if state in ("head", "chain"):
+            del frames[:]
+            extra.clear()  # counted per traceback of a chain
+            return "frames"
+        return None  # another traceback without a chain line - not this entry's
+    if linia.startswith(CHAIN_LINES):
+        return "chain" if state in ("frames", "ended") else None
+    if state == "frames":
+        frame = FRAME_RE.match(linia)
+        if frame:
+            frames.append(frame.groups())
+            return "frames"
+        if linia[:1].isspace():  # a source line, "[Previous line repeated ...]"
+            return "frames"
+        return "ended"  # its exception line
+    if state == "chain":
+        return state if not linia.strip() else None  # only empty lines before its Traceback
+    # "head" (the rest of a message), "ended" (more lines of the exception
+    # message): at most EXTRA_LINES - beyond that unknown, no place rather
+    # than another program's (stderr of AP's children goes to the same log)
+    seen = extra.get(state, 0) + 1
+    extra[state] = seen
+    return state if seen <= EXTRA_LINES else None
+
+
+def czytaj_log_ap(sciezka, od_dt, ap_dir=None):
+    """Zwraca liste (dt, poziom, tresc, miejsce) z poziomow WARNING+ po od_dt.
+    miejsce - where an exception was raised, from the traceback under the
+    entry (frame_place; ap_dir - the AP folder, by default the log's folder);
+    "" without a traceback."""
+    ap_dir = ap_dir or os.path.dirname(os.path.abspath(sciezka))
     wynik = []
+    # The traceback of the last entry taken: only one that starts right under
+    # it (a stray one - e.g. printed by a thread without an entry - is not its
+    # own); of chained ones the last. state: None - nothing taken / done,
+    # "head" - its Traceback line expected next, "frames" - reading frames,
+    # "ended" - after its exception line (a chain may follow), "chain"
+    frames, state, extra = [], None, {}
     if not os.path.isfile(sciezka):
         return wynik
     try:
@@ -281,7 +359,11 @@ def czytaj_log_ap(sciezka, od_dt):
                 linia = surowa.rstrip("\n")
             m = LOG_RE.match(linia)
             if not m:
+                state = _traceback_step(linia, state, frames, extra)
                 continue
+            if frames:
+                wynik[-1] = wynik[-1][:3] + (frame_place(frames, ap_dir),)
+            frames, state = [], None
             poziom = m.group(2)
             if poziom not in POZIOMY:
                 continue
@@ -291,7 +373,11 @@ def czytaj_log_ap(sciezka, od_dt):
                 continue
             if dt < od_dt:
                 continue
-            wynik.append((dt, poziom, m.group(3)))
+            wynik.append((dt, poziom, m.group(3), ""))
+            state, extra = "head", {}
+            frames = []
+        if frames:
+            wynik[-1] = wynik[-1][:3] + (frame_place(frames, ap_dir),)
     finally:
         f.close()
     return wynik
@@ -403,18 +489,20 @@ def _parsuj_iso(s):
 # --- skrot + dedup -----------------------------------------------------------
 
 def grupuj(zdarzenia, imiona, prog):
-    """zdarzenia: lista (zrodlo, poziom, tresc[, dt]) -> lista grup posortowana malejaco.
-    With the times: "pierwszy" and "ostatni" - the first and the last one."""
+    """zdarzenia: lista (zrodlo, poziom, tresc[, dt[, miejsce]]) -> lista grup posortowana malejaco.
+    With the times: "pierwszy" and "ostatni" - the first and the last one;
+    miejsce - where an exception was raised (another place - another group)."""
     grupy = {}
     for zdarzenie in zdarzenia:
         zrodlo, poziom, tresc = zdarzenie[:3]
         dt = zdarzenie[3] if len(zdarzenie) > 3 else None
-        klucz = (zrodlo, poziom, podpis(tresc, imiona))
+        miejsce = zdarzenie[4] if len(zdarzenie) > 4 else ""
+        klucz = (zrodlo, poziom, podpis(tresc, imiona), miejsce)
         g = grupy.get(klucz)
         if g is None:
             g = {"zrodlo": zrodlo, "poziom": poziom, "podpis": klucz[2],
                  "liczba": 0, "przyklad": anonimizuj(REQ_RE.sub("", tresc), imiona),
-                 "pierwszy": None, "ostatni": None}
+                 "pierwszy": None, "ostatni": None, "miejsce": miejsce}
             grupy[klucz] = g
         g["liczba"] += 1
         if dt is not None:
@@ -422,9 +510,15 @@ def grupuj(zdarzenia, imiona, prog):
                 g["pierwszy"] = dt
             if g["ostatni"] is None or dt > g["ostatni"]:
                 g["ostatni"] = dt
+    # The threshold counts one message together, from all its places (2 here,
+    # 1 there with prog 3 - shown, each place in its own group; owner 2026-12-30)
+    razem = {}
+    for g in grupy.values():
+        k = (g["zrodlo"], g["poziom"], g["podpis"])
+        razem[k] = razem.get(k, 0) + g["liczba"]
     lista = list(grupy.values())
     lista.sort(key=lambda g: g["liczba"], reverse=True)
-    return [g for g in lista if g["liczba"] >= prog]
+    return [g for g in lista if razem[(g["zrodlo"], g["poziom"], g["podpis"])] >= prog]
 
 
 def oznacz_powtorki(grupy, stan, dzis):
@@ -611,8 +705,9 @@ def zbuduj_skrot(grupy, koszty_modelu, koszty_suma, delta_h):
             powt = ""
             if g.get("dni", 0) > 1:
                 powt = " [powtarza sie {0}. dzien]".format(g["dni"])
-            linie.append("- {0} x{1} ({2}){3}{4}: {5}".format(
-                g["poziom"], g["liczba"], g["zrodlo"], powt, group_times(g), g["przyklad"][:300]))
+            miejsce = " (w {0})".format(g["miejsce"]) if g.get("miejsce") else ""
+            linie.append("- {0} x{1} ({2}){3}{4}: {5}{6}".format(
+                g["poziom"], g["liczba"], g["zrodlo"], powt, group_times(g), g["przyklad"][:300], miejsce))
     else:
         linie.append("Brak bledow i ostrzezen w oknie.")
     if koszty_suma > 0:
@@ -626,9 +721,22 @@ def zbuduj_skrot(grupy, koszty_modelu, koszty_suma, delta_h):
 def wniosek_heurystyczny(grupy):
     """Bez AI: krotkie propozycje na podstawie grup."""
     prop = []
-    for g in grupy[:3]:
-        prop.append("- Zbadac: {0} ({1} x{2}) - {3}".format(
-            g["podpis"][:120], g["zrodlo"], g["liczba"], g["poziom"]))
+    # Top 3 messages, not places: one message from many places is one line
+    razem, kolejnosc = {}, []
+    for g in grupy:
+        k = (g["zrodlo"], g["poziom"], g["podpis"])
+        if k not in razem:
+            razem[k] = {"liczba": 0, "miejsca": []}
+            kolejnosc.append(k)
+        razem[k]["liczba"] += g["liczba"]
+        if g.get("miejsce"):
+            razem[k]["miejsca"].append("{0} x{1}".format(g["miejsce"], g["liczba"]))
+    kolejnosc.sort(key=lambda k: razem[k]["liczba"], reverse=True)
+    for zrodlo, poziom, podpis_ in kolejnosc[:3]:
+        r = razem[(zrodlo, poziom, podpis_)]
+        miejsca = "; w " + ", ".join(r["miejsca"]) if r["miejsca"] else ""
+        prop.append("- Zbadac: {0} ({1} x{2}{4}) - {3}".format(
+            podpis_[:120], zrodlo, r["liczba"], poziom, miejsca))
     if not prop:
         return "Brak sygnalow wymagajacych uwagi."
     return "\n".join(prop)
@@ -820,8 +928,8 @@ def main(argv):
         if not nazwa:
             continue
         sciezka = os.path.join(cfg["AP_DIR"], nazwa)
-        for dt, poziom, tresc in czytaj_log_ap(sciezka, od_dt):
-            zdarzenia.append((nazwa, poziom, tresc, dt))
+        for dt, poziom, tresc, miejsce in czytaj_log_ap(sciezka, od_dt, cfg["AP_DIR"]):
+            zdarzenia.append((nazwa, poziom, tresc, dt, miejsce))
     # kontenery
     for kont in cfg["KONTENERY"].split(","):
         kont = kont.strip()

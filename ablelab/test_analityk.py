@@ -61,6 +61,140 @@ class TestLogAP(unittest.TestCase):
         poziomy = [w[1] for w in wynik]
         self.assertEqual(poziomy, ["ERROR", "WARNING"])  # INFO i stary ERROR odpadaja
 
+    def test_place_of_an_exception_without_its_message(self):
+        # ablelab-plany #163: where it was raised (file:line function), never the message
+        ap = os.path.join(self.d, "ap")
+        p = os.path.join(self.d, "ap.log")
+        f = open(p, "w")
+        f.write("2026-12-26 22:39:00 ERROR ap: wyjatek ValueError\n")
+        f.write("Traceback (most recent call last):\n")
+        f.write('  File "ap.py", line 40, in <module>\n')
+        f.write("    app.MainLoop()\n")
+        f.write('  File "%s/modules/kompan.py", line 120, in onPress\n' % ap)
+        f.write("    number = int(text)\n")
+        f.write('  File "/usr/lib/python2.7/json/decoder.py", line 380, in raw_decode\n')
+        f.write("ValueError: invalid literal for int() with base 10: 'Jan Kowalski'\n")
+        f.write("2026-12-26 22:40:00 WARNING bez sladu\n")
+        f.write("2026-12-26 22:41:00 ERROR ap: wyjatek KeyError\n")
+        f.write("Traceback (most recent call last):\n")
+        f.write('  File "/usr/lib/python2.7/threading.py", line 801, in run\n')
+        f.write("KeyError: 'x'\n")
+        f.close()
+        wynik = A.czytaj_log_ap(p, datetime(2026, 12, 26, 22, 0), ap)
+        self.assertEqual([w[3] for w in wynik], ["modules/kompan.py:120 onPress", "", "threading.py:801 run"])
+        summary = A.zbuduj_skrot(A.grupuj([("ap.log", w[1], w[2], w[0], w[3]) for w in wynik], set(), 1),
+                                 {}, 0.0, 1.0)
+        self.assertIn("- ERROR x1 (ap.log) [22:39]: ap: wyjatek ValueError (w modules/kompan.py:120 onPress)",
+                      summary)
+        for private in ("Kowalski", "int(text)", "invalid literal", self.d):
+            self.assertNotIn(private, summary)
+
+    def test_a_stray_traceback_is_not_the_entrys(self):
+        # a thread prints its traceback without an entry: not the WARNING's place
+        p = os.path.join(self.d, "ap.log")
+        f = open(p, "w")
+        f.write("2026-12-26 22:41:00 WARNING wolno\n")
+        f.write("Exception in thread Thread-3:\n")
+        f.write("Traceback (most recent call last):\n")
+        f.write('  File "modules/radio.py", line 9, in run\n')
+        f.write("IOError: x\n")
+        f.write("2026-12-26 22:42:00 ERROR blad\n")
+        f.write("Traceback (most recent call last):\n")
+        f.write('  File "modules/kompan.py", line 5, in onPress\n')
+        f.write("KeyError: 'x'\n")
+        f.write("Exception in thread Thread-4:\n")
+        f.write("Traceback (most recent call last):\n")
+        f.write('  File "modules/tv.py", line 7, in run\n')
+        f.write("IOError: y\n")
+        f.close()
+        self.assertEqual([w[3] for w in A.czytaj_log_ap(p, datetime(2026, 12, 26, 22, 0))],
+                         ["", "modules/kompan.py:5 onPress"])
+
+    def test_of_chained_tracebacks_the_last_one(self):
+        p = os.path.join(self.d, "ap.log")
+        f = open(p, "w")
+        f.write("2026-12-26 22:42:00 ERROR blad\n")
+        f.write("Traceback (most recent call last):\n")
+        f.write('  File "modules/a.py", line 1, in first\n')
+        f.write("KeyError: 'x'\n")
+        f.write("\n")
+        f.write("During handling of the above exception, another exception occurred:\n")
+        f.write("\n")
+        f.write("Traceback (most recent call last):\n")
+        f.write('  File "modules/b.py", line 2, in second\n')
+        f.write("    raise ValueError()\n")
+        f.write("ValueError\n")
+        f.close()
+        self.assertEqual([w[3] for w in A.czytaj_log_ap(p, datetime(2026, 12, 26, 22, 0))],
+                         ["modules/b.py:2 second"])
+
+    def test_messages_on_more_lines_and_repeated_frames(self):
+        p = os.path.join(self.d, "ap.log")
+        f = open(p, "w")
+        f.write("2026-12-26 22:42:00 ERROR blad odpowiedzi:\n")
+        f.write("druga linia komunikatu\n")
+        f.write("Traceback (most recent call last):\n")
+        f.write('  File "modules/a.py", line 1, in f\n')
+        f.write("  [Previous line repeated 996 more times]\n")
+        f.write('  File "modules/a.py", line 3, in g\n')
+        f.write("ValueError: line1\n")
+        f.write("line2\n")
+        f.write("\n")
+        f.write("During handling of the above exception, another exception occurred:\n")
+        f.write("\n")
+        f.write("Traceback (most recent call last):\n")
+        f.write('  File "modules/b.py", line 2, in second\n')
+        f.write("ValueError\n")
+        f.close()
+        self.assertEqual([w[3] for w in A.czytaj_log_ap(p, datetime(2026, 12, 26, 22, 0))],
+                         ["modules/b.py:2 second"])
+
+    def test_the_threshold_counts_a_message_from_all_its_places(self):
+        zdarzenia = [("ap.log", "ERROR", "brak polaczenia", None, "modules/kompan.py:5 a")] * 2 + \
+                    [("ap.log", "ERROR", "brak polaczenia", None, "modules/radio.py:9 b")]
+        grupy = A.grupuj(zdarzenia, set(), 3)
+        self.assertEqual(sorted((g["miejsce"], g["liczba"]) for g in grupy),
+                         [("modules/kompan.py:5 a", 2), ("modules/radio.py:9 b", 1)])
+        wniosek = A.wniosek_heurystyczny(grupy)
+        self.assertIn("(ap.log x3; w modules/kompan.py:5 a x2, modules/radio.py:9 b x1)", wniosek)
+        self.assertEqual(wniosek.count("Zbadac"), 1)  # one message - one line
+        self.assertEqual(A.grupuj(zdarzenia[:2], set(), 3), [])  # 2 together - below
+
+    def test_a_long_chain_still_gives_the_last(self):
+        p = os.path.join(self.d, "ap.log")
+        f = open(p, "w")
+        f.write("2026-12-26 22:42:00 ERROR blad\n")
+        for n in range(5):
+            if n:
+                f.write("\nDuring handling of the above exception, another exception occurred:\n\n")
+            f.write("Traceback (most recent call last):\n")
+            f.write('  File "modules/m%d.py", line 1, in f\n' % n)
+            f.write("ValueError: a\nb\nc\n")
+        f.close()
+        self.assertEqual([w[3] for w in A.czytaj_log_ap(p, datetime(2026, 12, 26, 22, 0))],
+                         ["modules/m4.py:1 f"])
+
+    def test_raw_lines_of_other_programs_do_not_lend_their_traceback(self):
+        p = os.path.join(self.d, "ap.log")
+        f = open(p, "w")
+        f.write("2026-12-30 10:00:00 ERROR kompan: blad odpowiedzi\n")
+        for n in range(4):
+            f.write("(python:123): Gtk-WARNING **: %d\n" % n)
+        f.write("Traceback (most recent call last):\n")
+        f.write('  File "main.py", line 9, in run\n')
+        f.write("IOError\n")
+        f.close()
+        self.assertEqual([w[3] for w in A.czytaj_log_ap(p, datetime(2026, 12, 30, 9, 0))], [""])
+
+    def test_old_entry_keeps_its_traceback_out(self):
+        p = os.path.join(self.d, "ap.log")
+        f = open(p, "w")
+        f.write("2026-12-26 08:00:00 ERROR stare, poza oknem\n")
+        f.write('  File "modules/x.py", line 1, in f\n')
+        f.write("2026-12-26 22:41:00 ERROR nowe\n")
+        f.close()
+        self.assertEqual([w[3] for w in A.czytaj_log_ap(p, datetime(2026, 12, 26, 22, 0))], [""])
+
     def test_brak_pliku_nie_wywala(self):
         self.assertEqual(A.czytaj_log_ap(os.path.join(self.d, "x.log"),
                                          datetime(2000, 1, 1)), [])

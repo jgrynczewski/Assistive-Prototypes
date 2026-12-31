@@ -86,5 +86,9 @@
  {"id": "2026-12-30-wiersze-publikacja",
   "data": "2026-12-30",
   "tekst": "Swój wiersz można teraz opublikować, żeby inni mogli go przeczytać i posłuchać. Wystarczy wybrać Opublikuj przy wierszu, a publikację zawsze można cofnąć.",
-  "wymaga": "kompan"}
+  "wymaga": "kompan"},
+ {"id": "2026-12-30-wicero-strony-osob",
+  "data": "2026-12-30",
+  "tekst": "Na planszy z filmami od bliskich widać teraz wszystkie osoby, nawet gdy jest ich dużo. Przycisk Inne osoby pokazuje kolejne imiona.",
+  "wymaga": "wicero"}
 ]

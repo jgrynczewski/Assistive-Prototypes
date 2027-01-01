@@ -86,5 +86,9 @@
  {"id": "2027-01-01-studio-odzew",
   "data": "2027-01-01",
   "tekst": "Raz w tygodniu, przy pierwszym włączeniu AP od poniedziałku, usłyszysz jedno zdanie o tym, ile razy w zeszłym tygodniu czytano Twoje opublikowane wiersze i ilu osobom się spodobały.",
-  "wymaga": "wicero"}
+  "wymaga": "wicero"},
+ {"id": "2027-01-01-kompan-wiersz-wysylka",
+  "data": "2027-01-01",
+  "tekst": "Wysyłanie wiersza jest prostsze: wybierasz osobę z listy, a Wróć cofa o jeden krok.",
+  "wymaga": "kompan"}
 ]

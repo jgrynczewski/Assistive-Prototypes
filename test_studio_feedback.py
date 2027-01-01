@@ -79,7 +79,7 @@ class CheckTest(unittest.TestCase):
         # The same Monday again (AP restarted): Wicero not asked
         self.assertIsNone(sf.check(self.my_works, MONDAY, self.path))
         self.assertEqual(self.calls, 1)
-        # Other days: nothing
+        # Later that week: nothing (told already)
         self.works = [work('poem', 8, 3)]
         self.assertIsNone(sf.check(self.my_works, MONDAY + datetime.timedelta(days=3), self.path))
         self.assertEqual(self.calls, 1)
@@ -90,6 +90,15 @@ class CheckTest(unittest.TestCase):
         self.works = [work('poem', 9, 3)]
         self.assertEqual(sf.check(self.my_works, MONDAY + datetime.timedelta(days=21), self.path),
                          u'Od ostatniego razu Twoje wiersze przeczytano raz.')
+
+    def test_first_start_later_in_the_week(self):
+        # AP not started on Monday: the first start that week tells it, once
+        sf.check(self.my_works, MONDAY, self.path)
+        self.works = [work('poem', 5, 1)]
+        wednesday = MONDAY + datetime.timedelta(days=9)
+        self.assertEqual(sf.check(self.my_works, wednesday, self.path),
+                         u'W zeszłym tygodniu Twoje wiersze przeczytano 2 razy.')
+        self.assertIsNone(sf.check(self.my_works, wednesday + datetime.timedelta(days=1), self.path))
 
     def test_error_keeps_the_totals(self):
         sf.check(self.my_works, MONDAY, self.path)

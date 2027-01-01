@@ -39,8 +39,7 @@ _log = logging.getLogger('wicero')
 VIEWED_FRACTION = 0.85              # obejrzany = 85% dlugosci (jak _isRealEnd w youtube2)
 NOTIFY_FIRST_DELAY = 15 * 1000      # pierwsze sprawdzenie po starcie AP [ms]
 NOTIFY_INTERVAL = 60 * 1000         # kolejne co minute [ms]
-WEEKLY_RETRY_SECONDS = 10 * 60      # Studio feedback (Monday): looked at again at most this often
-WEEKLY_FROM_HOUR = 8                # ... and not before this hour (AP left on overnight: nobody hears it)
+WEEKLY_RETRY_SECONDS = 10 * 60      # Studio feedback: after a failure tried again this much later
 MAX_SENDERS = 5                     # plansza 2x3: 5 nadawcow + POWROT; wiecej - strony (INNE OSOBY)
 
 # Modul Wicero otwarty (od planszy nadawcow do wyjscia z niej) - Notifier
@@ -561,6 +560,7 @@ class Notifier(wx.EvtHandler):
         wx.EvtHandler.__init__(self)
         self.startup = True
         self.weeklyNext = 0  # studio feedback: not looked at before this time
+        self.weeklyDone = False  # ... looked at in this start of AP
         self.busy = False
         self.pending = []        # [(zrodlo, tekst)] - czekaja na wyjscie z modulu zrodla
         self.wicero = os.path.exists(wicero_client.TOKEN_FILE)
@@ -653,13 +653,12 @@ class Notifier(wx.EvtHandler):
     def _weekly(self):
         """AbleLab Studio: on Monday one sentence about the user's works
         (studio_feedback, ablelab-plany #117); said like other background results.
-        Looked at on every fetch, not only at the start (AP may run into Monday);
-        at most every WEEKLY_RETRY_SECONDS, so a failure (no network yet) is
-        tried again later that Monday. Not before WEEKLY_FROM_HOUR (AP running
-        overnight into Monday would say it to nobody and mark it told).
-        Not Monday / already told: no request."""
+        Looked at once per start of AP (someone is at the computer then; AP left
+        on overnight says nothing at midnight - the next start tells it); a
+        failure (no network yet) is tried again WEEKLY_RETRY_SECONDS later.
+        This week told already: no request."""
         now = time.time()
-        if now < self.weeklyNext or time.localtime(now).tm_hour < WEEKLY_FROM_HOUR:
+        if self.weeklyDone or now < self.weeklyNext:
             return
         self.weeklyNext = now + WEEKLY_RETRY_SECONDS
         try:
@@ -667,6 +666,7 @@ class Notifier(wx.EvtHandler):
         except Exception as e:  # offline, broken file - tried again later
             _log.error('studio feedback: %s %s', getattr(e, 'kind', type(e).__name__), getattr(e, 'message', e))
             return
+        self.weeklyDone = True
         if text:
             notices.add(text)
 

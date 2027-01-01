@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Weekly feedback from AbleLab Studio (ablelab-plany #117, #61): once a week,
-at the first start of AP on Monday, one sentence about all the user's works
+at the first start of AP from Monday on (Monday, or the first day AP is
+started that week), one sentence about all the user's works
 together ("W zeszłym tygodniu Twoje wiersze przeczytano 5 razy, a 2 osobom
 się spodobały."). Nothing new - silence.
 
@@ -8,7 +9,7 @@ Wicero gives only the totals of every work (GET v1/studio/works -> stats), so
 AP keeps the totals it saw last Monday (~/.ap/studio_feedback.json) and tells
 the difference. The first Monday only writes the totals down (silence).
 
-- due: is it the time to ask Wicero (Monday, not asked today yet)
+- due: is it the time to ask Wicero (this week's Monday not told yet)
 - totals: the counters of all works, per kind
 - sentence: what the user hears, or None
 - check: all of it, with the file (the announcer modules/wicero.Notifier)
@@ -30,9 +31,14 @@ LIKED = 'liked'
 MONDAY = 0
 
 
+def week_monday(today):
+    """The Monday of today's week."""
+    return today - datetime.timedelta(days=today.weekday() - MONDAY)
+
+
 def due(state, today):
-    """Monday, and not this Monday already."""
-    return today.weekday() == MONDAY and (state or {}).get('monday') != today.isoformat()
+    """This week not told yet (the Monday it was told for is kept)."""
+    return (state or {}).get('monday') != week_monday(today).isoformat()
 
 
 def _count(value):
@@ -135,18 +141,18 @@ def save_state(state, path=STATE_FILE):
 def check(my_works, today=None, path=STATE_FILE):
     """The sentence to say now, or None. my_works - a function giving the
     user's works (wicero_client.my_works); its error goes up and the totals
-    stay - the announcer asks again later the same Monday.
+    stay - the announcer asks again a little later.
     The totals are written down when the sentence is handed to the announcer,
     not when it is heard: a hard power-off in the seconds between loses that
     one sentence (accepted - the next Monday tells the week after)."""
-    today = today or datetime.date.today()
+    monday = week_monday(today or datetime.date.today())
     state = load_state(path)
-    if not due(state, today):
+    if not due(state, monday):
         return None
     now = totals(my_works())
     text = None
     if state and isinstance(state.get('totals'), dict):
-        last_week = state.get('monday') == (today - datetime.timedelta(days=7)).isoformat()
+        last_week = state.get('monday') == (monday - datetime.timedelta(days=7)).isoformat()
         text = sentence(state['totals'], now, last_week)
-    save_state({'monday': today.isoformat(), 'totals': now}, path)
+    save_state({'monday': monday.isoformat(), 'totals': now}, path)
     return text

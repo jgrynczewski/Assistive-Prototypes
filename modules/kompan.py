@@ -517,13 +517,15 @@ class KompanBoard(gra.NarratedBoard):
         stayOnError - back from the board of poems or games: when the server does
         not answer, the skills screen with what is known (no network was needed there)."""
         # This fetch holds the screen (busy) until it ends: nothing newer starts
-        # meanwhile; an older one from _backFromBoard is dropped by the count
+        # meanwhile; an older one from _backFromBoard is dropped by the count.
+        # Until it succeeds the numbers are not known (WIADOMOŚCI asks itself)
         self.numbersSeq += 1
-        self.numbersLoading = False
+        self.numbersLoading = True
 
         def on_success(health):
             self.busy = False
             if self:
+                self.numbersLoading = False
                 self.latest = health.get('ostatnia')
                 self.mailButton = health.get('poczta_przycisk')
                 self.mailWaiting = health.get('poczta_czeka', 0)
@@ -757,9 +759,16 @@ class KompanBoard(gra.NarratedBoard):
             self.showSkills()
         elif key == 'WIADOMOSCI':
             if self.numbersLoading:
-                # Back from a board, the numbers not here yet: the mode asked now
+                # The numbers not known (still coming, or their fetch failed): the
+                # mode asked now; an older fetch landing later is dropped
+                self.numbersSeq += 1
+                known = self.mailWaiting
+
                 def start():
-                    waiting = kompan_client.health().get('poczta_czeka', 0)
+                    try:
+                        waiting = kompan_client.health().get('poczta_czeka', 0)
+                    except Exception:  # only the mode was wanted: what was known
+                        waiting = known
                     return kompan_client.mailbox_start('nowe' if waiting else 'lista')
             else:
                 mode = 'nowe' if self.mailWaiting else 'lista'

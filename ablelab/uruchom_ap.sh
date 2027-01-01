@@ -11,11 +11,16 @@
 #   shutdown of the computer), a forced power-off leaves no end line
 # - OUT_LOG: what AP prints (stdout and stderr before ap.log takes it over)
 # Both rotate. Exits with the exit code of AP.
+#
+# Before AP: the video call service (wicero_calls.py, ablelab-plany #80 stage
+# 3) when AP has Wicero (.wicero_token) - in the background, one per computer
+# (it keeps a lock itself), so it keeps working while AP waits for PISAK.
 
 set -u
 
 : "${AP_DIR:=$HOME/Assistive-Prototypes}"
 : "${PYTHON:=python}"
+: "${PYTHON3:=python3}"
 : "${START_LOG:=$HOME/.ablelab/start.log}"
 : "${OUT_LOG:=$HOME/.ablelab/ap_wyjscie.log}"
 : "${LOG_MAX_KB:=2048}"
@@ -60,6 +65,9 @@ trap 'on_signal 1' HUP
 trap 'on_signal 15' TERM
 echo "=== $(date '+%Y-%m-%d %H:%M:%S') start AP nr=$((count + 1))" >>"$OUT_LOG" 2>/dev/null
 cd "$AP_DIR" || { line ERROR "brak katalogu AP"; exit 1; }
+if [ -f .wicero_token ] && command -v "$PYTHON3" >/dev/null 2>&1; then
+    nohup "$PYTHON3" wicero_calls.py >/dev/null 2>&1 &
+fi
 "$PYTHON" ap.py >>"$OUT_LOG" 2>&1
 rc=$?
 seconds=$(( $(date +%s) - started ))

@@ -1,0 +1,232 @@
+# -*- coding: utf-8 -*-
+"""Tests of wicero_calls.py (video calls in AP, ablelab-plany #80 stage 3) -
+no API, no browser, no sound. Run: python3 test_wicero_calls.py"""
+
+import json
+import os
+import threading
+import time
+import unittest
+import urllib.request
+from unittest import mock
+
+import wicero_calls as wc
+
+
+class SettingsTest(unittest.TestCase):
+    def test_from_ap_parameters_camera_on_by_default(self):
+        s = wc.page_settings({'timeGap': '2500', 'scanningColour': '#0033FF'})
+        self.assertEqual((s['timeGap'], s['camera']), (2500, True))
+        self.assertFalse(wc.page_settings({'callCamera': 'off'})['camera'])
+        self.assertEqual(wc.page_settings({'timeGap': 'x'})['timeGap'], 2500)
+        self.assertEqual(wc.page_settings({'timeGap': '10'})['timeGap'], 500)
+
+    def test_the_repo_parameters_have_the_camera_on(self):
+        self.assertEqual(wc.read_parameters().get('callCamera'), 'on')
+
+
+PACTL = """Sink Input #41
+\tDriver: protocol-native.c
+\tProperties:
+\t\tapplication.name = "ALSA plug-in [python2.7]"
+\t\tapplication.process.id = "1234"
+Sink Input #42
+\tProperties:
+\t\tapplication.process.id = "999"
+Sink Input #43
+\tProperties:
+\t\tapplication.process.id = "1234"
+"""
+
+
+class QuietTest(unittest.TestCase):
+    def test_only_the_streams_of_ap(self):
+        self.assertEqual(wc.sink_inputs_of(PACTL, '1234'), ['41', '43'])
+        self.assertEqual(wc.sink_inputs_of(PACTL, '5'), [])
+
+
+class BrowserTest(unittest.TestCase):
+    def which(self, found):
+        return lambda name: found.get(name)
+
+    def test_chromium_first_with_the_camera_allowed(self):
+        cmd = wc.browser_command('http://x/', self.which({'chromium-browser': '/usr/bin/chromium-browser',
+                                                          'firefox': '/usr/bin/firefox'}), home='/h',
+                                 snap=False)
+        self.assertEqual(cmd[0], '/usr/bin/chromium-browser')
+        self.assertIn('--kiosk', cmd)
+        self.assertIn('--use-fake-ui-for-media-stream', cmd)
+        self.assertEqual(cmd[-1], 'http://x/')
+        self.assertIn('--user-data-dir=' + os.path.join('/h', '.ap', 'ap-rozmowa-przegladarka'), cmd)
+
+    def test_a_snap_gets_a_folder_it_may_use(self):
+        cmd = wc.browser_command('u', self.which({'chromium-browser': '/usr/bin/chromium-browser'}),
+                                 home='/h', snap=True)
+        self.assertIn('--user-data-dir=' + os.path.join('/h', 'snap', 'chromium', 'common',
+                                                        'ap-rozmowa-przegladarka'), cmd)
+
+    def test_firefox_with_a_profile_that_allows_the_camera(self):
+        home = os.path.join(os.path.dirname(os.path.abspath(__file__)), '.test_home_calls')
+        self.addCleanup(lambda: __import__('shutil').rmtree(home, ignore_errors=True))
+        cmd = wc.browser_command('u', self.which({'firefox': '/usr/bin/firefox'}), home=home)
+        self.assertEqual(cmd[:2], ['/usr/bin/firefox', '--kiosk'])
+        with open(os.path.join(home, '.ap', 'ap-rozmowa-firefox', 'user.js')) as f:
+            self.assertIn('media.navigator.permission.disabled", true', f.read())
+
+    def test_no_browser(self):
+        self.assertIsNone(wc.browser_command('u', self.which({})))
+
+
+FOUND = {'callId': 'c1', 'callerName': 'Ala', 'say': 'Dzwoni Ala. Odebrać?', 'secondsLeft': 60}
+
+
+class FakeBrowser(object):
+    def __init__(self):
+        self.opened, self.closed, self.process = [], 0, None
+
+    def open(self, url):
+        self.opened.append(url)
+        return True
+
+    def close(self):
+        self.closed += 1
+
+
+class FakeQuiet(object):
+    def __init__(self):
+        self.log = []
+
+    def start(self):
+        self.log.append('start')
+
+    def stop(self):
+        self.log.append('stop')
+
+
+class ServiceTest(unittest.TestCase):
+    """One call from ringing to the end, the API and the page faked."""
+
+    def setUp(self):
+        self.events = []
+        self.status = 'ringing'
+        self.service = wc.Service()
+        self.service.browser = FakeBrowser()
+        self.service.quiet = FakeQuiet()
+        patches = [
+            mock.patch.object(wc, 'api', side_effect=self.api),
+            mock.patch.object(wc, 'bell'),
+            mock.patch.object(wc, 'say'),
+            mock.patch.object(wc, 'read_parameters', return_value={'timeGap': '1000'}),
+            mock.patch.object(wc, 'WATCH_SECONDS', 0.05),
+            mock.patch.object(wc, 'REPEAT_SECONDS', 0.2),
+            mock.patch.object(wc.time, 'sleep', side_effect=lambda s: time_sleep(min(s, 0.02))),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def api(self, method, endpoint, body=None):
+        if method == 'POST':
+            self.events.append(body['event'])
+            if body['event'] == 'accept':
+                self.status = 'active'
+                return {'status': 'active', 'url': 'wss://lk', 'token': 'tok'}
+            if body['event'] in ('reject', 'end'):
+                self.status = 'ended'
+            return {'status': self.status}
+        return {'status': self.status}
+
+    def ring_in_background(self, found=FOUND):
+        t = threading.Thread(target=self.service.ring, args=(dict(found),))
+        t.daemon = True
+        t.start()
+        return t
+
+    def wait_for(self, check, seconds=3):
+        end = time.time() + seconds
+        while time.time() < end:
+            if check():
+                return True
+            time_sleep(0.01)
+        self.fail('timed out')
+
+    def test_presses_count_only_after_the_question(self):
+        t = self.ring_in_background()
+        self.wait_for(lambda: self.service.call is not None)
+        call = self.service.call
+        self.service.page_answer(True) if not call.asked else None
+        self.wait_for(lambda: call.asked)
+        self.assertIsNone(call.answer)  # the early press was ignored
+        self.assertEqual(self.service.page_state()['name'], 'Ala')
+        self.assertNotIn('token', self.service.page_state())  # no token before answering
+        self.service.page_answer(False)
+        t.join(3)
+        self.assertEqual(self.events, ['reject'])
+        self.assertEqual(self.service.quiet.log, ['start', 'stop'])
+        self.assertEqual(self.service.browser.closed, 1)
+        self.assertEqual(self.service.page_state(), {'phase': 'over'})
+
+    def test_yes_gives_the_page_the_room_and_the_other_person_ends_it(self):
+        t = self.ring_in_background()
+        self.wait_for(lambda: self.service.call is not None and self.service.call.asked)
+        self.service.page_answer(True)
+        self.wait_for(lambda: self.service.page_state().get('phase') == 'call')
+        state = self.service.page_state()
+        self.assertEqual((state['url'], state['token'], state['settings']['timeGap']), ('wss://lk', 'tok', 1000))
+        self.status = 'ended'  # the other person hung up
+        t.join(3)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(self.events, ['accept'])
+        self.assertEqual(self.service.quiet.log, ['start', 'stop'])
+
+    def test_the_page_says_the_other_person_is_gone(self):
+        t = self.ring_in_background()
+        self.wait_for(lambda: self.service.call is not None and self.service.call.asked)
+        self.service.page_answer(True)
+        self.wait_for(lambda: self.service.page_state().get('phase') == 'call')
+        self.service.page_ended()
+        t.join(3)
+        self.assertEqual(self.events, ['accept', 'end'])
+
+    def test_the_caller_gives_up(self):
+        t = self.ring_in_background()
+        self.wait_for(lambda: self.service.call is not None)
+        self.status = 'missed'
+        t.join(3)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(self.events, [])
+        self.assertEqual(self.service.browser.closed, 1)
+
+    def test_no_answer_in_time(self):
+        t = self.ring_in_background(dict(FOUND, secondsLeft=0))
+        t.join(3)
+        self.assertEqual(self.events, [])
+        self.assertEqual(self.service.quiet.log, ['start', 'stop'])
+
+
+time_sleep = time.sleep  # the real one (the service's is sped up in the tests)
+
+
+class PageServerTest(unittest.TestCase):
+    def test_the_page_and_its_state(self):
+        service = wc.Service()
+        server = wc.PageServer(('127.0.0.1', 0), wc.handler_for(service))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        base = 'http://127.0.0.1:%d' % server.server_address[1]
+        page = urllib.request.urlopen(base + '/').read().decode('utf-8')
+        self.assertIn('call.js', page)
+        for name in ('/call.js', '/livekit-client.umd.js'):
+            self.assertGreater(len(urllib.request.urlopen(base + name).read()), 1000)
+        self.assertEqual(json.loads(urllib.request.urlopen(base + '/state').read()), {'phase': 'over'})
+        service.call = wc.Call(dict(FOUND), wc.page_settings({}))
+        service.call.asked = True
+        req = urllib.request.Request(base + '/answer', data=b'{"yes": true}', method='POST')
+        urllib.request.urlopen(req).read()
+        self.assertTrue(service.call.answer)
+        with self.assertRaises(urllib.error.HTTPError):
+            urllib.request.urlopen(base + '/../wicero_calls.py')
+
+
+if __name__ == '__main__':
+    unittest.main()

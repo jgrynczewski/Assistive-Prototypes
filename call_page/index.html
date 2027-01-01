@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<title>Wicero - rozmowa</title>
+<!-- Served by wicero_calls.py on 127.0.0.1 (ablelab-plany #80, stage 3).
+     The same page may serve the new AP (#107). -->
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; cursor: none;
+               font-family: sans-serif; background: #000; }
+  #ring { position: fixed; inset: 0; display: flex; flex-direction: column; }
+  #question { flex: 0 0 30%; display: flex; align-items: center; justify-content: center;
+              font-size: 8vh; text-align: center; padding: 0 4vw; }
+  #choices { flex: 1; display: flex; }
+  .choice { flex: 1; display: flex; align-items: center; justify-content: center;
+            font-size: 16vh; font-weight: bold; border: 1.5vh solid transparent; margin: 2vh; }
+  #call { position: fixed; inset: 0; display: none; background: #000; }
+  #remote { width: 100%; height: 100%; object-fit: contain; }
+  #local { position: fixed; right: 2vw; bottom: 2vh; width: 22vw; border: 0.4vh solid #fff;
+           transform: scaleX(-1); display: none; }
+  #status { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+            color: #fff; font-size: 7vh; text-align: center; padding: 0 4vw; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="ring">
+  <div id="question"></div>
+  <div id="choices">
+    <div class="choice" id="no">NIE</div>
+    <div class="choice" id="yes">TAK</div>
+  </div>
+</div>
+<div id="call">
+  <video id="remote" autoplay playsinline></video>
+  <video id="local" autoplay playsinline muted></video>
+  <div id="status"></div>
+</div>
+<script src="livekit-client.umd.js"></script>
+<script src="call.js"></script>
+</body>
+</html>

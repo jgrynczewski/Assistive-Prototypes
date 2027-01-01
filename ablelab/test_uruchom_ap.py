@@ -61,6 +61,25 @@ class StartTest(unittest.TestCase):
         self.assertIn("ERROR start: koniec AP kod=137 sygnal=9 czas=", lines[3])
         self.assertEqual(self.read("ap_wyjscie.log").count("AP prints ap.py"), 2)
 
+    def test_the_call_service_starts_only_with_wicero(self):
+        bin_dir = os.path.join(self.dir, "bin")
+        marker = os.path.join(self.dir, "service_started")
+        path = os.path.join(bin_dir, "python3")
+        with open(path, "w") as f:
+            f.write('#!/bin/sh\necho "$1" >> "%s"\n' % marker)
+        os.chmod(path, os.stat(path).st_mode | stat.S_IEXEC)
+        self.start(0)
+        time.sleep(0.5)
+        self.assertFalse(os.path.exists(marker))  # no .wicero_token: no service
+        open(os.path.join(self.dir, "home", "Assistive-Prototypes", ".wicero_token"), "w").close()
+        self.start(0)
+        for _ in range(20):
+            if os.path.exists(marker):
+                break
+            time.sleep(0.1)
+        with open(marker) as f:
+            self.assertEqual(f.read(), "wicero_calls.py\n")
+
     def test_shutdown_signal(self):
         # The session is closed: the whole group (AP and the script) gets the signal
         for started, sig in enumerate((signal.SIGHUP, signal.SIGTERM), 1):

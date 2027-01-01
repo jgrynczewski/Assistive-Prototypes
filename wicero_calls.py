@@ -1,0 +1,547 @@
+# -*- coding: utf-8 -*-
+"""Video calls from Wicero on the AP computer - the "dzwonek" service
+(ablelab-plany #80, stage 3; owner's decisions 2027-01-01 in that issue).
+
+A separate Python 3 program next to AP, started by ablelab/uruchom_ap.sh
+(one per computer). It works whatever AP does - also while AP waits for
+PISAK or a game:
+
+- every POLL_SECONDS asks the Wicero API who rings (GET /v1/calls/ringing,
+  the device token of AP, .wicero_token);
+- somebody rings: AP falls silent (its sounds muted, its announcer holds -
+  CALL_FLAG), a film or music in smplayer pauses, the browser opens on top of
+  everything with "Dzwoni X. Odebrać?", the bell and the question every
+  REPEAT_SECONDS; NIE / TAK by scanning, starting from NIE, presses counted
+  only after the question was said;
+- TAK: the service answers the call (accept) and the same page shows the
+  video; "alive" every ALIVE_SECONDS; the other person ends the call - the
+  browser closes and everything is as it was;
+- NIE or no answer: the browser closes (the caller sees "nie może teraz
+  rozmawiać" / "nie odbiera"; a missed call is announced once by AP).
+
+The page (call_page/) is served here, on 127.0.0.1 - a secure place for the
+camera, no login in the browser: it only gets the LiveKit address and token.
+
+The button does nothing during the call (decision 2026-12-11): the page has
+nothing to press; only the other person ends it. If the other person's
+connection is gone for 30 s the page says so and the call ends (as in the app).
+
+Run: python3 wicero_calls.py (from the AP folder). Log: wicero_calls.log.
+Test without the API: python3 wicero_calls.py --demo (rings as "Test" once).
+"""
+
+from __future__ import print_function
+
+import json
+import logging
+import logging.handlers
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from socketserver import ThreadingMixIn
+
+AP_DIR = os.path.dirname(os.path.abspath(__file__))
+PAGE_DIR = os.path.join(AP_DIR, 'call_page')
+TOKEN_FILE = os.path.join(AP_DIR, '.wicero_token')
+LOG_FILE = os.path.join(AP_DIR, 'wicero_calls.log')
+BELL = os.path.join(AP_DIR, 'sounds', 'dzwonek.wav')
+BASE_URL = 'https://europe-central2-wicero-d9a70.cloudfunctions.net/api'
+
+# AP reads it (modules/wicero.py, Notifier): a call rings or goes on - the
+# announcer holds its texts until it is gone
+CALL_FLAG = '/tmp/ap_wicero_call'
+LOCK_FILE = '/tmp/ap_wicero_calls.lock'   # one service per computer
+AP_LOCK = '/tmp/ap_wicero_notifier.lock'   # AP writes its PID there
+
+PORT = 8765
+POLL_SECONDS = 5          # owner 2027-01-01: every 5 s (one read in the API)
+REPEAT_SECONDS = 15       # the bell and the question again
+ALIVE_SECONDS = 30        # as the apps (functions/calls.py ALIVE_SECONDS)
+WATCH_SECONDS = 3         # during ringing / a call: has it ended?
+TIMEOUT = 20
+
+RING_TEXT_FALLBACK = u'Ktoś dzwoni. Odebrać?'
+
+log = logging.getLogger('wicero_calls')
+
+
+# --- small helpers -----------------------------------------------------------
+
+def read_parameters():
+    """AP's settings: 'parameters' with 'parameters.local' over it (reader.py)."""
+    values = {}
+    for name in ('parameters', 'parameters.local'):
+        try:
+            with open(os.path.join(AP_DIR, name)) as f:
+                for line in f:
+                    line = ''.join(line.split())
+                    if '=' in line and not line.startswith('#'):
+                        key, value = line.split('=', 1)
+                        values[key] = value
+        except IOError:
+            pass
+    return values
+
+
+def page_settings(parameters):
+    """What the page needs from AP's settings: scanning speed and colours,
+    the camera (callCamera=on|off, owner 2027-01-01: on by default)."""
+    try:
+        gap = int(parameters.get('timeGap', 2500))
+    except ValueError:
+        gap = 2500
+    return {
+        'timeGap': max(gap, 500),
+        'scanningColour': parameters.get('scanningColour', '#0033FF'),
+        'backgroundColour': parameters.get('backgroundColour', 'white'),
+        'textColour': parameters.get('textColour', 'black'),
+        'camera': parameters.get('callCamera', 'on').lower() != 'off',
+    }
+
+
+def run(args, wait=True):
+    """A program; missing or failing - only the log."""
+    try:
+        p = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if wait:
+            p.wait()
+        return p
+    except OSError as e:
+        log.warning('%s: %s', args[0], e)
+        return None
+
+
+def say(text):
+    """Milena's voice, as everywhere in AP; waits until said."""
+    run(['milena_say'] + text.split())
+
+
+def bell():
+    for player in (['paplay', BELL], ['aplay', '-q', BELL]):
+        if shutil.which(player[0]):
+            run(player)
+            return
+
+
+# --- the Wicero API ------------------------------------------------------------
+
+class ApiError(Exception):
+    pass
+
+
+def api(method, endpoint, body=None):
+    with open(TOKEN_FILE) as f:
+        token = f.read().strip()
+    data = json.dumps(body).encode('utf-8') if body is not None else None
+    req = urllib.request.Request(BASE_URL + '/' + endpoint, data=data, method=method, headers={
+        'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as response:
+            return json.loads(response.read().decode('utf-8'))
+    except urllib.error.HTTPError as e:
+        try:
+            error = json.loads(e.read().decode('utf-8')).get('error', '')
+        except Exception:
+            error = ''
+        raise ApiError('HTTP %d %s' % (e.code, error))
+    except Exception as e:
+        raise ApiError(repr(e))
+
+
+# --- what AP and other programs do while it rings --------------------------------
+
+class Quiet(object):
+    """AP falls silent for the call and comes back after it.
+    - CALL_FLAG: AP's announcer holds its texts;
+    - AP's own sounds (scanning voice, a YouTube film in the background) muted
+      in PulseAudio - AP keeps scanning underneath, silently; its window is
+      covered, so presses go to the call page;
+    - smplayer (films, music, audiobooks, radio): paused, then played again."""
+
+    def __init__(self):
+        self.muted = []
+        self.smplayer = False
+
+    def start(self):
+        open(CALL_FLAG, 'w').close()
+        self.muted = []
+        for sink_input in self._ap_sink_inputs():
+            if run(['pactl', 'set-sink-input-mute', sink_input, '1']) is not None:
+                self.muted.append(sink_input)
+        self.smplayer = run(['pgrep', '-x', 'smplayer']) is not None and self._running('smplayer')
+        if self.smplayer:
+            run(['smplayer', '-send-action', 'pause'])
+
+    def stop(self):
+        for sink_input in self.muted:
+            run(['pactl', 'set-sink-input-mute', sink_input, '0'])
+        self.muted = []
+        if self.smplayer:
+            run(['smplayer', '-send-action', 'play'])
+            self.smplayer = False
+        try:
+            os.remove(CALL_FLAG)
+        except OSError:
+            pass
+
+    @staticmethod
+    def _running(name):
+        try:
+            return subprocess.call(['pgrep', '-x', name], stdout=subprocess.DEVNULL) == 0
+        except OSError:
+            return False
+
+    @staticmethod
+    def _ap_sink_inputs():
+        """PulseAudio streams of the AP process (its PID from AP_LOCK)."""
+        try:
+            with open(AP_LOCK) as f:
+                pid = f.read().strip()
+            out = subprocess.check_output(['pactl', 'list', 'sink-inputs'], stderr=subprocess.DEVNULL)
+        except (IOError, OSError, subprocess.CalledProcessError):
+            return []
+        return sink_inputs_of(out.decode('utf-8', 'replace'), pid)
+
+
+def sink_inputs_of(pactl_output, pid):
+    """Numbers of the sink inputs of process `pid` in `pactl list sink-inputs`."""
+    found, current = [], None
+    for line in pactl_output.splitlines():
+        line = line.strip()
+        if line.startswith('Sink Input #'):
+            current = line[len('Sink Input #'):]
+        elif current and line.replace(' ', '') == 'application.process.id="%s"' % pid:
+            found.append(current)
+    return found
+
+
+# --- the browser -------------------------------------------------------------
+
+def browser_command(url, which=shutil.which, home=os.path.expanduser('~'),
+                    snap=os.path.isdir('/snap/chromium')):
+    """Chromium / Chrome (preferred) or Firefox, full screen, the camera and
+    sound allowed without asking (only this page, on 127.0.0.1)."""
+    for name in ('chromium-browser', 'chromium', 'google-chrome', 'google-chrome-stable'):
+        path = which(name)
+        if path:
+            # A snap reaches no hidden folders in home (on Ubuntu 20.04
+            # /usr/bin/chromium-browser only starts the snap)
+            base = os.path.join(home, 'snap', 'chromium', 'common') if snap or '/snap/' in path \
+                else os.path.join(home, '.ap')
+            return [path, '--kiosk', '--no-first-run', '--noerrdialogs', '--disable-infobars',
+                    '--disable-session-crashed-bubble', '--password-store=basic',
+                    '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required',
+                    '--user-data-dir=' + os.path.join(base, 'ap-rozmowa-przegladarka'), url]
+    path = which('firefox')
+    if path:
+        profile = os.path.join(home, '.ap', 'ap-rozmowa-firefox')
+        if not os.path.isdir(profile):
+            os.makedirs(profile)
+        with open(os.path.join(profile, 'user.js'), 'w') as f:
+            f.write('user_pref("media.navigator.permission.disabled", true);\n'
+                    'user_pref("media.autoplay.default", 0);\n'
+                    'user_pref("browser.shell.checkDefaultBrowser", false);\n'
+                    'user_pref("browser.sessionstore.resume_from_crash", false);\n'
+                    'user_pref("datareporting.policy.dataSubmissionEnabled", false);\n')
+        return [path, '--kiosk', '--no-remote', '--profile', profile, url]
+    return None
+
+
+class Browser(object):
+    def __init__(self):
+        self.process = None
+
+    def open(self, url):
+        command = browser_command(url)
+        if not command:
+            log.error('no browser (chromium / google-chrome / firefox)')
+            return False
+        log.info('browser: %s', command[0])
+        self.process = run(command, wait=False)
+        return self.process is not None
+
+    def close(self):
+        p, self.process = self.process, None
+        if p and p.poll() is None:
+            p.terminate()
+            try:
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+
+
+# --- one call ----------------------------------------------------------------
+
+class Call(object):
+    """What the page sees (GET /state) and what it reports (POST /answer, /ended).
+    phase: ringing -> call -> over."""
+
+    def __init__(self, found, settings):
+        self.id = found['callId']
+        self.name = found.get('callerName') or u''
+        self.say = found.get('say') or RING_TEXT_FALLBACK
+        self.deadline = time.time() + int(found.get('secondsLeft', 60))
+        self.settings = settings
+        self.phase = 'ringing'
+        self.asked = False        # presses count only after the first question
+        self.join = None          # {url, token} once answered
+        self.answer = None        # True / False from the page
+        self.ended = False        # the page: the other person is gone / the room closed
+        self.lock = threading.Lock()
+
+    def state(self):
+        with self.lock:
+            answer = {'phase': self.phase, 'name': self.name, 'asked': self.asked,
+                      'settings': self.settings}
+            if self.phase == 'call' and self.join:
+                answer.update(url=self.join['url'], token=self.join['token'])
+            return answer
+
+
+class Service(object):
+    def __init__(self, demo=False):
+        self.demo = demo
+        self.call = None
+        self.quiet = Quiet()
+        self.browser = Browser()
+
+    # The page's requests (PageHandler)
+    def page_state(self):
+        call = self.call
+        return call.state() if call else {'phase': 'over'}
+
+    def page_answer(self, yes):
+        call = self.call
+        if call and call.phase == 'ringing' and call.asked and call.answer is None:
+            call.answer = bool(yes)
+
+    def page_ended(self):
+        call = self.call
+        if call:
+            call.ended = True
+
+    # The loop
+    def forever(self):
+        demo = self.demo
+        while True:
+            try:
+                found = self._who_rings(demo)
+                demo = False
+                if found:
+                    self.ring(found)
+            except Exception:
+                log.exception('loop')
+            time.sleep(POLL_SECONDS)
+
+    def _who_rings(self, demo):
+        if demo:
+            return {'callId': 'demo', 'callerName': 'Test', 'say': u'Dzwoni Test. Odebrać?',
+                    'secondsLeft': 60}
+        try:
+            return api('GET', 'v1/calls/ringing').get('call')
+        except ApiError as e:
+            log.warning('ringing: %s', e)
+            return None
+
+    def ring(self, found):
+        call = Call(found, page_settings(read_parameters()))
+        log.info('rings: %s (%s s)', call.id, int(call.deadline - time.time()))
+        self.call = call
+        self.quiet.start()
+        try:
+            if not self.browser.open('http://127.0.0.1:%d/' % PORT):
+                return
+            self._ringing(call)
+            if call.phase == 'call':
+                self._talking(call)
+        finally:
+            call.phase = 'over'
+            time.sleep(1)  # the page shows the end
+            self.browser.close()
+            self.quiet.stop()
+            self.call = None
+            log.info('over: %s', call.id)
+
+    def _ringing(self, call):
+        """The bell and the question every REPEAT_SECONDS until an answer, the
+        end of the ring, or the caller giving up."""
+        sayer = threading.Thread(target=self._ask, args=(call,))
+        sayer.daemon = True
+        sayer.start()
+        next_watch = time.time() + WATCH_SECONDS
+        while time.time() < call.deadline:
+            if call.answer is not None:
+                break
+            if time.time() >= next_watch:
+                next_watch = time.time() + WATCH_SECONDS
+                if self._finished(call):
+                    log.info('caller gave up: %s', call.id)
+                    return
+            time.sleep(0.2)
+        if call.answer is None:
+            log.info('not answered: %s', call.id)
+            return
+        if not call.answer:
+            self._event(call, 'reject')
+            return
+        answered = self._event(call, 'accept')
+        if answered and answered.get('status') == 'active' and answered.get('token'):
+            with call.lock:
+                call.join = {'url': answered['url'], 'token': answered['token']}
+                call.phase = 'call'
+        elif self.demo and call.id == 'demo':
+            call.phase = 'call'  # no real room: the page shows "Łączę..."
+
+    def _ask(self, call):
+        while call.phase == 'ringing' and call.answer is None and time.time() < call.deadline:
+            bell()
+            if call.answer is not None or call.phase != 'ringing':
+                return
+            say(call.say)
+            call.asked = True
+            waited = 0
+            while waited < REPEAT_SECONDS and call.answer is None and call.phase == 'ringing':
+                time.sleep(0.5)
+                waited += 0.5
+
+    def _talking(self, call):
+        """Until the other person ends it (or the page says they are gone)."""
+        next_alive = time.time() + ALIVE_SECONDS
+        while True:
+            if call.ended:
+                self._event(call, 'end')
+                return
+            if time.time() >= next_alive:
+                next_alive = time.time() + ALIVE_SECONDS
+                answer = self._event(call, 'alive')
+                if answer and answer.get('status') != 'active':
+                    return
+            elif self._finished(call):
+                return
+            if self.browser.process and self.browser.process.poll() is not None:
+                log.warning('browser closed during the call: %s', call.id)
+                self._event(call, 'end')
+                return
+            time.sleep(WATCH_SECONDS)
+
+    def _finished(self, call):
+        if self.demo and call.id == 'demo':
+            return False
+        try:
+            status = api('GET', 'v1/calls/' + call.id).get('status')
+        except ApiError as e:
+            log.warning('call %s: %s', call.id, e)
+            return False
+        return status not in ('ringing', 'active')
+
+    def _event(self, call, event):
+        if self.demo and call.id == 'demo':
+            return None
+        try:
+            return api('POST', 'v1/calls/%s/events' % call.id, {'event': event})
+        except ApiError as e:
+            log.warning('%s %s: %s', event, call.id, e)
+            return None
+
+
+# --- the page on 127.0.0.1 -------------------------------------------------------
+
+FILES = {'/': ('index.html', 'text/html; charset=utf-8'),
+         '/call.js': ('call.js', 'application/javascript; charset=utf-8'),
+         '/livekit-client.umd.js': ('livekit-client.umd.js', 'application/javascript; charset=utf-8')}
+
+
+class PageServer(ThreadingMixIn, HTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def handler_for(service):
+    class PageHandler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def _send(self, status, body, kind='application/json; charset=utf-8'):
+            self.send_response(status)
+            self.send_header('Content-Type', kind)
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if self.path == '/state':
+                return self._send(200, json.dumps(service.page_state()).encode('utf-8'))
+            if self.path in FILES:
+                name, kind = FILES[self.path]
+                with open(os.path.join(PAGE_DIR, name), 'rb') as f:
+                    return self._send(200, f.read(), kind)
+            self._send(404, b'{}')
+
+        def do_POST(self):
+            length = int(self.headers.get('Content-Length') or 0)
+            try:
+                body = json.loads(self.rfile.read(length).decode('utf-8') or '{}')
+            except ValueError:
+                body = {}
+            if self.path == '/answer':
+                service.page_answer(body.get('yes'))
+            elif self.path == '/ended':
+                service.page_ended()
+            else:
+                return self._send(404, b'{}')
+            self._send(200, b'{}')
+
+    return PageHandler
+
+
+# --- start -------------------------------------------------------------------
+
+def single():
+    """Only one service per computer (uruchom_ap.sh starts it with every AP start)."""
+    import fcntl  # Linux (AP); the tests run anywhere
+    handle = open(LOCK_FILE, 'a+')
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except IOError:
+        return None
+    handle.seek(0)
+    handle.truncate()
+    handle.write(str(os.getpid()))
+    handle.flush()
+    return handle
+
+
+def main():
+    handler = logging.handlers.RotatingFileHandler(LOG_FILE, maxBytes=1024 * 1024, backupCount=3)
+    handler.setFormatter(logging.Formatter('%(asctime)s [%(process)d] %(levelname)s %(message)s'))
+    log.addHandler(handler)
+    log.setLevel(logging.INFO)
+    demo = '--demo' in sys.argv
+    if not demo and not os.path.exists(TOKEN_FILE):
+        return 0  # AP without Wicero
+    lock = single()
+    if lock is None:
+        return 0  # already running
+    Quiet().stop()  # a flag or a mute left by a broken run
+    service = Service(demo)
+    server = PageServer(('127.0.0.1', PORT), handler_for(service))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
+    log.info('start (port %d%s)', PORT, ', demo' if demo else '')
+    try:
+        service.forever()
+    finally:
+        service.browser.close()
+        service.quiet.stop()
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

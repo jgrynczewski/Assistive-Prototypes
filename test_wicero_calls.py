@@ -90,6 +90,14 @@ class VoiceTest(unittest.TestCase):
             self.assertIsNone(wc.word_file('no'))
         thread.assert_called_once()
 
+    def test_the_fallback_voice_is_stopped_with_all_it_started(self):
+        process = mock.Mock(pid=4321)
+        with mock.patch.object(wc.subprocess, 'Popen', return_value=process) as popen, \
+                mock.patch.object(wc.os, 'killpg', create=True) as killpg:
+            wc.Group.start(['milena_say', 'x']).terminate()
+        self.assertTrue(popen.call_args[1]['start_new_session'])
+        killpg.assert_called_once_with(4321, wc.signal.SIGTERM)
+
     def test_own_sounds_under_own_name(self):
         with mock.patch.object(wc, 'run') as run, \
                 mock.patch.object(wc.shutil, 'which', return_value='/usr/bin/paplay'):
@@ -355,9 +363,9 @@ class ServiceTest(unittest.TestCase):
         player.poll.return_value = None
         player.terminate.side_effect = lambda: stopped.append('milena')
         with mock.patch.object(wc, 'speech_file', return_value=None), \
-                mock.patch.object(wc, 'run', return_value=player) as run:
+                mock.patch.object(wc.Group, 'start', return_value=player) as start:
             t = self.ring_in_background()
-            self.wait_for(lambda: any(c[0][0][:1] == ['milena_say'] for c in run.call_args_list))
+            self.wait_for(lambda: any(c[0][0][:1] == ['milena_say'] for c in start.call_args_list))
             call = self.service.call
             call.asked = True
             self.service.page_answer(call.key, False)

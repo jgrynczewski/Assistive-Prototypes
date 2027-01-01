@@ -204,6 +204,31 @@ def speech_file(text):
     return None
 
 
+class Group(object):
+    """A command with all it starts (milena_say: bash, piper, aplay) - stopped together."""
+
+    def __init__(self, process):
+        self.process = process
+
+    @classmethod
+    def start(cls, args):
+        try:
+            return cls(subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                        start_new_session=True))
+        except OSError as e:
+            log.warning('%s: %s', args[0], e)
+            return None
+
+    def poll(self):
+        return self.process.poll()
+
+    def terminate(self):
+        try:
+            os.killpg(self.process.pid, signal.SIGTERM)  # its own session: its group id = its pid
+        except (OSError, AttributeError):  # gone already (AttributeError: no killpg off Linux)
+            self.process.terminate()
+
+
 def fallback_voice(text):
     """The own voice could not be made: milena_say - better than silence for
     a user who cannot read, though it may be muted in a call and shares its
@@ -692,7 +717,7 @@ class Service(object):
             if self.sound is not None:
                 self.sound.terminate()
             # a file, or a command (the fallback voice) - stopped the same way
-            self.sound = run(path, wait=False) if isinstance(path, list) else play(path, wait=False)
+            self.sound = Group.start(path) if isinstance(path, list) else play(path, wait=False)
             return self.sound
 
     def _silence(self):

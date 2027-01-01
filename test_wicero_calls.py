@@ -57,8 +57,9 @@ class QuietTest(unittest.TestCase):
         self.assertEqual(wc.restore_names(PACTL), {
             '41': 'sink-input-by-application-name:ALSA plug-in [python2.7]',
             '42': 'sink-input-by-application-name:pisak-symboler'})
-        self.assertEqual(wc.stream_of(PACTL, 999), ('42', True))
-        self.assertEqual(wc.stream_of(PACTL, 1234), ('41', False))
+        self.assertEqual(wc.stream_of(PACTL, 999),
+                         ('42', True, 'sink-input-by-application-name:pisak-symboler'))
+        self.assertEqual(wc.stream_of(PACTL, 1234)[:2], ('41', False))
         self.assertIsNone(wc.stream_of(PACTL, 5))
 
 
@@ -84,6 +85,7 @@ class QuietStopTest(unittest.TestCase):
             self.assertEqual(wc.load_muted(), {name})  # kept before muting (a crash, power-off)
             quiet.stop()
             quiet.refresh()  # its thread, late: must not mute again
+            quiet.forgetting.join(3)
             self.assertEqual(wc.load_muted(), set())
         self.assertEqual(muted.count(['7', '1']), 1)
         self.assertEqual(muted[-1], ['7', '0'])
@@ -96,7 +98,9 @@ class QuietStopTest(unittest.TestCase):
                 mock.patch.object(wc, 'run'), \
                 mock.patch.object(wc, 'CALL_FLAG', os.path.join(HERE, '.test_call_flag')):
             wc.save_muted({done, failed})
-            wc.Quiet().stop()
+            quiet = wc.Quiet()
+            quiet.stop()
+            quiet.forgetting.join(3)
             self.assertEqual(wc.load_muted(), {failed})  # PulseAudio not up yet: tried next time
 
     def forget(self, name, replies):
@@ -137,14 +141,19 @@ class QuietStopTest(unittest.TestCase):
         self.assertEqual(calls[-1], 'terminate')
 
     def test_forget_gives_up_and_keeps_the_name(self):
-        done, calls = self.forget('sink-input-by-media-name:beep', [True, True, True, True])
+        done, calls = self.forget('sink-input-by-application-name:pisak-symboler', [True] * 4)
         self.assertFalse(done)
-        self.assertIn('--stream-name=beep', calls[0])
         self.assertEqual(calls.count('terminate'), wc.FORGET_TRIES)
+
+    def test_forget_trusts_only_the_entry_kept(self):
+        done, calls = self.forget('sink-input-by-media-role:event', [False])
+        self.assertFalse(done)  # the stream is kept as ...pisak-symboler: not this entry
+        self.assertEqual(calls[1], 'terminate')
 
     def test_forget_skips_what_is_not_a_sound_going_out(self):
         with mock.patch.object(wc, 'run') as run:
             self.assertTrue(wc.forget('source-output-by-application-name:x'))
+            self.assertTrue(wc.forget('sink-input-by-media-name:beep'))  # cannot be made again
         run.assert_not_called()
 
 

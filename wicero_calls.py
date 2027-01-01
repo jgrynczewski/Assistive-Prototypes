@@ -67,6 +67,11 @@ POLL_SECONDS = 5          # owner 2027-01-01: every 5 s (one read in the API)
 REPEAT_SECONDS = 15       # the bell and the question again
 ALIVE_SECONDS = 30        # as the apps (functions/calls.py ALIVE_SECONDS)
 WATCH_SECONDS = 3         # during ringing / a call: has it ended?
+QUIET_SECONDS = 1         # AP's new streams muted this often (every scanning word opens one)
+# The browser is up while its page keeps asking for its state (every 0.3 s) -
+# not by its process: a launcher may hand the page to another process and exit
+PAGE_START_SECONDS = 15   # no page by then: this call is not rung here
+PAGE_GONE_SECONDS = 5     # the page stopped asking: the browser is gone
 TIMEOUT = 20
 
 RING_TEXT_FALLBACK = u'Ktoś dzwoni. Odebrać?'
@@ -315,9 +320,21 @@ class Browser(object):
             except subprocess.TimeoutExpired:
                 p.kill()
         # A launcher may leave the browser itself running (a wrapper, a snap):
-        # every process with our profile folder goes, or the next call's page
-        # would open in it
+        # every process with our profile folder goes - and is gone before the
+        # next call opens one, or its page would land in the dying one
         run(['pkill', '-f', 'ap-rozmowa-'])
+        for _ in range(50):
+            if not self._left():
+                return
+            time.sleep(0.1)
+        run(['pkill', '-9', '-f', 'ap-rozmowa-'])
+
+    @staticmethod
+    def _left():
+        try:
+            return subprocess.call(['pgrep', '-f', 'ap-rozmowa-'], stdout=subprocess.DEVNULL) == 0
+        except OSError:
+            return False
 
 
 # --- one call ----------------------------------------------------------------
@@ -336,7 +353,8 @@ class Call(object):
         # a browser on this computer reaches 127.0.0.1 too)
         self.key = binascii.hexlify(os.urandom(16)).decode('ascii')
         self.message = u''        # shown by the page (a failed answer)
-        self.seen = False         # the page asked for its state (the browser is up)
+        self.opened = time.time()
+        self.asked_at = None      # the page's last question (the browser is up)
         self.settings = settings
         self.phase = 'ringing'
         self.asked = False        # presses count only after the first question
@@ -371,7 +389,7 @@ class Service(object):
         call = self._mine(key)
         if not call:
             return {'phase': 'over'}
-        call.seen = True
+        call.asked_at = time.time()
         return call.state()
 
     def page_answer(self, key, yes):
@@ -392,9 +410,8 @@ class Service(object):
                 found = self._who_rings(demo)
                 demo = False
                 if found and found['callId'] not in self.handled:
-                    self.handled.add(found['callId'])
-                    if not self.ring(found):  # no page came up: the next poll tries again
-                        self.handled.discard(found['callId'])
+                    self.handled.add(found['callId'])  # rung here once, whatever happens
+                    self.ring(found)
             except Exception:
                 log.exception('loop')
             time.sleep(POLL_SECONDS)
@@ -410,14 +427,13 @@ class Service(object):
             return None
 
     def ring(self, found):
-        """-> False when the page never came up (no browser), else True."""
         call = Call(found, page_settings(read_parameters()))
         log.info('rings: %s (%s s)', call.id, int(call.deadline - time.time()))
         self.call = call
         self.quiet.start()
         try:
             if not self.browser.open('http://127.0.0.1:%d/#%s' % (PORT, call.key)):
-                return False
+                return
             self._ringing(call)
             if call.phase == 'call':
                 self._talking(call)
@@ -428,7 +444,6 @@ class Service(object):
             self.quiet.stop()
             self.call = None
             log.info('over: %s', call.id)
-        return call.seen
 
     def _ringing(self, call):
         """The bell and the question every REPEAT_SECONDS until an answer, the
@@ -437,16 +452,18 @@ class Service(object):
         sayer.daemon = True
         sayer.start()
         next_watch = time.time() + WATCH_SECONDS
+        next_quiet = time.time() + QUIET_SECONDS
         while time.time() < call.deadline:
             if call.answer is not None:
                 break
+            if not self._page_up(call):
+                log.error('no call page: %s', call.id)
+                return
+            if time.time() >= next_quiet:
+                next_quiet = time.time() + QUIET_SECONDS
+                self.quiet.refresh()
             if time.time() >= next_watch:
                 next_watch = time.time() + WATCH_SECONDS
-                self.quiet.refresh()
-                # Only once the page is up: a launcher handing over exits at once
-                if call.seen and self.browser.process and self.browser.process.poll() is not None:
-                    log.error('browser closed while ringing: %s', call.id)
-                    return
                 if self._finished(call):
                     log.info('caller gave up: %s', call.id)
                     return
@@ -481,11 +498,22 @@ class Service(object):
                 time.sleep(0.5)
                 waited += 0.5
 
+    def _page_up(self, call):
+        """The page asks for its state every 0.3 s: up unless it never came or stopped."""
+        if call.asked_at is None:
+            return time.time() - call.opened < PAGE_START_SECONDS
+        return time.time() - call.asked_at < PAGE_GONE_SECONDS
+
     def _talking(self, call):
         """Until the other person ends it (or the page says they are gone)."""
         next_alive = time.time() + ALIVE_SECONDS
+        next_watch = time.time() + WATCH_SECONDS
         while True:
             if call.ended:
+                self._event(call, 'end')
+                return
+            if not self._page_up(call):
+                log.warning('call page gone: %s', call.id)
                 self._event(call, 'end')
                 return
             if time.time() >= next_alive:
@@ -493,14 +521,12 @@ class Service(object):
                 answer = self._event(call, 'alive')
                 if answer and answer.get('status') != 'active':
                     return
-            elif self._finished(call):
-                return
-            if self.browser.process and self.browser.process.poll() is not None:
-                log.warning('browser closed during the call: %s', call.id)
-                self._event(call, 'end')
-                return
+            elif time.time() >= next_watch:
+                next_watch = time.time() + WATCH_SECONDS
+                if self._finished(call):
+                    return
             self.quiet.refresh()
-            time.sleep(WATCH_SECONDS)
+            time.sleep(QUIET_SECONDS)
 
     def _finished(self, call):
         if self.demo and call.id == 'demo':

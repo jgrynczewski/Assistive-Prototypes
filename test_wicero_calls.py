@@ -139,6 +139,7 @@ class QuietStopTest(unittest.TestCase):
         with mock.patch.object(wc, 'run', side_effect=run), \
                 mock.patch.object(wc.shutil, 'which', return_value='/usr/bin/paplay'), \
                 mock.patch.object(wc, 'pactl_sink_inputs', side_effect=pactl), \
+                mock.patch.object(wc, 'silence', return_value=True), \
                 mock.patch.object(wc.time, 'sleep'):
             return wc.forget(name), calls
 
@@ -162,6 +163,13 @@ class QuietStopTest(unittest.TestCase):
         self.assertTrue(done)  # kept as another entry: dropped (logged), not tried for ever
         self.assertEqual(calls[1], 'terminate')
         self.assertFalse(any(c[0] == 'pactl' for c in calls if isinstance(c, list)))
+
+    def test_the_silence_is_short_and_made_once(self):
+        path = os.path.join(HERE, '.test_silence.raw')
+        self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
+        with mock.patch.object(wc, 'SILENCE', path):
+            self.assertTrue(wc.silence())
+            self.assertEqual(os.path.getsize(path), wc.SILENCE_BYTES)  # 5 s: a stray player ends
 
     def test_forget_skips_what_is_not_a_sound_going_out(self):
         with mock.patch.object(wc, 'run') as run:

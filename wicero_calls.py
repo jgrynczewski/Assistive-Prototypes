@@ -54,7 +54,9 @@ PAGE_DIR = os.path.join(AP_DIR, 'call_page')
 TOKEN_FILE = os.path.join(AP_DIR, '.wicero_token')
 LOG_FILE = os.path.join(AP_DIR, 'wicero_calls.log')
 BELL = os.path.join(AP_DIR, 'sounds', 'dzwonek.wav')
-SILENCE = '/dev/zero'  # raw silence for forget() (paplay stops it)
+# 5 s of raw silence for forget(): a player left behind by anything ends by itself
+SILENCE = os.path.join(os.path.expanduser('~'), '.ap', 'ap_wicero_cisza.raw')
+SILENCE_BYTES = 8000 * 2 * 5  # 8 kHz, 16 bit, mono
 BASE_URL = 'https://europe-central2-wicero-d9a70.cloudfunctions.net/api'
 
 # AP reads it (modules/wicero.py, Notifier): a call rings or goes on - the
@@ -333,7 +335,7 @@ def forget(name):
     if not name.startswith('sink-input-'):
         log.error('forget %s: not a sound going out', name)
         return True  # never kept for ever
-    if not shutil.which('paplay'):
+    if not shutil.which('paplay') or not silence():
         return False
     for _ in range(FORGET_TRIES):
         player = run(['paplay', '--raw', '--rate=8000', '--channels=1', '--format=s16le',
@@ -363,6 +365,21 @@ def forget(name):
             player.wait()
     log.warning('forget %s: still muted', name)
     return False
+
+
+def silence():
+    try:
+        if os.path.getsize(SILENCE) != SILENCE_BYTES:
+            raise OSError
+    except OSError:
+        try:
+            with open(SILENCE + '.new', 'wb') as f:
+                f.write(b'\0' * SILENCE_BYTES)
+            os.replace(SILENCE + '.new', SILENCE)
+        except (IOError, OSError) as e:
+            log.warning('silence: %s', e)
+            return False
+    return True
 
 
 def stream_of(pactl_output, pid):

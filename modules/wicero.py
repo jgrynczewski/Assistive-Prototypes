@@ -47,6 +47,13 @@ MAX_SENDERS = 5                     # plansza 2x3: 5 nadawcow + POWROT; wiecej -
 ACTIVE = False
 
 NOTIFIER_LOCK = '/tmp/ap_wicero_notifier.lock'  # jeden Notifier na komputer (T10, BUG 2)
+# A video call rings or goes on (wicero_calls.py, ablelab-plany #80 stage 3):
+# the announcer says nothing until it is over
+CALL_FLAG = '/tmp/ap_wicero_call'
+
+
+def in_call():
+    return os.path.exists(CALL_FLAG)
 
 
 def error_text(error):
@@ -594,12 +601,14 @@ class Notifier(wx.EvtHandler):
 
     def _tick(self, event):
         self.timer.Start(NOTIFY_INTERVAL)
-        if self.busy:
+        if self.busy or in_call():  # nothing fetched: nothing marked as announced
             return
         self.busy = True
         startup = self.startup
 
         def active(source):
+            if in_call():  # a call started while reading: the rest waits
+                return True
             if source == 'ap':  # background results: not over a speaking module
                 return ACTIVE or kompan.ACTIVE or notices.held()
             return ACTIVE if source == 'wicero' else kompan.ACTIVE

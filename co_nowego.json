@@ -90,5 +90,9 @@
  {"id": "2027-01-01-kompan-wiersz-wysylka",
   "data": "2027-01-01",
   "tekst": "Wysyłanie wiersza jest prostsze: wybierasz osobę z listy, a Wróć cofa o jeden krok.",
-  "wymaga": "kompan"}
+  "wymaga": "kompan"},
+ {"id": "2027-01-01-wicero-zadzwon",
+  "data": "2027-01-01",
+  "tekst": "W Wicero jest nowy przycisk ZADZWOŃ. Wybierz osobę i potwierdź TAK, a AP do niej zadzwoni. Gdy ktoś nie odbierze przez pół minuty, usłyszysz, że nie odbiera.",
+  "wymaga": "wicero"}
 ]

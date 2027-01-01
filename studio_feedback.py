@@ -80,17 +80,23 @@ def sentence(before, after, last_week=True):
     (silence). last_week=False - the totals before are older than a week
     (AP was not started on some Monday)."""
     parts = []
-    poems = _delta(before, after, KIND_POEM, STARTED)
-    games = _delta(before, after, KIND_GAME, STARTED)
-    liked = sum(_delta(before, after, kind, LIKED) for kind in _kinds(before) | _kinds(after))
-    if poems:
-        parts.append(u'Twoje wiersze przeczytano %s' % _times(poems))
-    if games:
-        parts.append(u'w Twoje gry zagrano %s' % _times(games))
-    if liked and parts:
-        parts[-1] += u', a %s się spodobały' % _people(liked)
-    elif liked:
-        parts.append(u'Twoje prace spodobały się %s' % _people(liked))
+    # Each kind's likes said with that kind: never a poem's like heard as a game's
+    for kind, started_text, liked_text in (
+            (KIND_POEM, u'Twoje wiersze przeczytano %s', u'Twoje wiersze spodobały się %s'),
+            (KIND_GAME, u'w Twoje gry zagrano %s', u'Twoje gry spodobały się %s')):
+        started = _delta(before, after, kind, STARTED)
+        liked = _delta(before, after, kind, LIKED)
+        if started and liked:
+            parts.append(started_text % _times(started) + u', a %s się spodobały' % _people(liked))
+        elif started:
+            parts.append(started_text % _times(started))
+        elif liked:
+            parts.append(liked_text % _people(liked))
+    # Other kinds (none today): their likes together
+    others = sum(_delta(before, after, kind, LIKED)
+                 for kind in (_kinds(before) | _kinds(after)) - {KIND_POEM, KIND_GAME})
+    if others:
+        parts.append(u'Twoje prace spodobały się %s' % _people(others))
     if not parts:
         return None
     start = u'W zeszłym tygodniu ' if last_week else u'Od ostatniego razu '
@@ -129,7 +135,10 @@ def save_state(state, path=STATE_FILE):
 def check(my_works, today=None, path=STATE_FILE):
     """The sentence to say now, or None. my_works - a function giving the
     user's works (wicero_client.my_works); its error goes up and the totals
-    stay for the next start (the same Monday asks again)."""
+    stay - the announcer asks again later the same Monday.
+    The totals are written down when the sentence is handed to the announcer,
+    not when it is heard: a hard power-off in the seconds between loses that
+    one sentence (accepted - the next Monday tells the week after)."""
     today = today or datetime.date.today()
     state = load_state(path)
     if not due(state, today):

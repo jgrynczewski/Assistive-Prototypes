@@ -39,7 +39,13 @@ class SentenceTest(unittest.TestCase):
         before = sf.totals([work('poem', 5, 0)])
         after = sf.totals([work('poem', 5, 2)])
         self.assertEqual(sf.sentence(before, after),
-                         u'W zeszłym tygodniu Twoje prace spodobały się 2 osobom.')
+                         u'W zeszłym tygodniu Twoje wiersze spodobały się 2 osobom.')
+
+    def test_a_poems_like_is_never_told_as_a_games(self):
+        after = sf.totals([work('poem', 0, 1), work('game', 4, 0)])
+        self.assertEqual(sf.sentence({}, after),
+                         u'W zeszłym tygodniu Twoje wiersze spodobały się jednej osobie, '
+                         u'w Twoje gry zagrano 4 razy.')
 
     def test_older_totals(self):
         self.assertEqual(sf.sentence({}, sf.totals([work('game', 2)]), last_week=False),

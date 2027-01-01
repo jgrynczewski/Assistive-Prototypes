@@ -39,6 +39,7 @@ _log = logging.getLogger('wicero')
 VIEWED_FRACTION = 0.85              # obejrzany = 85% dlugosci (jak _isRealEnd w youtube2)
 NOTIFY_FIRST_DELAY = 15 * 1000      # pierwsze sprawdzenie po starcie AP [ms]
 NOTIFY_INTERVAL = 60 * 1000         # kolejne co minute [ms]
+WEEKLY_RETRY_SECONDS = 10 * 60      # Studio feedback (Monday): looked at again at most this often
 MAX_SENDERS = 5                     # plansza 2x3: 5 nadawcow + POWROT; wiecej - strony (INNE OSOBY)
 
 # Modul Wicero otwarty (od planszy nadawcow do wyjscia z niej) - Notifier
@@ -558,6 +559,7 @@ class Notifier(wx.EvtHandler):
     def __init__(self):
         wx.EvtHandler.__init__(self)
         self.startup = True
+        self.weeklyNext = 0  # studio feedback: not looked at before this time
         self.busy = False
         self.pending = []        # [(zrodlo, tekst)] - czekaja na wyjscie z modulu zrodla
         self.wicero = os.path.exists(wicero_client.TOKEN_FILE)
@@ -625,7 +627,7 @@ class Notifier(wx.EvtHandler):
                 if not queue:
                     queue = fetch()
                     self.startup = False
-                    if startup and self.wicero:
+                    if self.wicero:
                         self._weekly()
                 # Results of work done in the background (e.g. a published poem).
                 # Held ones stay in notices, never in self.pending - pending
@@ -649,10 +651,17 @@ class Notifier(wx.EvtHandler):
 
     def _weekly(self):
         """AbleLab Studio: on Monday one sentence about the user's works
-        (studio_feedback, ablelab-plany #117); said like other background results."""
+        (studio_feedback, ablelab-plany #117); said like other background results.
+        Looked at on every fetch, not only at the start (AP may run into Monday);
+        at most every WEEKLY_RETRY_SECONDS, so a failure (no network yet) is
+        tried again later that Monday. Not Monday / already told: no request."""
+        now = time.time()
+        if now < self.weeklyNext:
+            return
+        self.weeklyNext = now + WEEKLY_RETRY_SECONDS
         try:
             text = studio_feedback.check(wicero_client.my_works)
-        except Exception as e:  # offline, broken file - the next start asks again
+        except Exception as e:  # offline, broken file - tried again later
             _log.error('studio feedback: %s %s', getattr(e, 'kind', type(e).__name__), getattr(e, 'message', e))
             return
         if text:

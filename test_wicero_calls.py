@@ -231,6 +231,8 @@ class ServiceTest(unittest.TestCase):
     def test_a_browser_gone_while_ringing_ends_it(self):
         self.service.browser.process = mock.Mock(poll=lambda: 1)
         t = self.ring_in_background()
+        self.wait_for(lambda: self.service.call is not None)
+        self.service.page_state(self.service.call.key)  # the page came up, then the browser went
         t.join(3)
         self.assertFalse(t.is_alive())
         self.assertEqual(self.service.quiet.log, ['start', 'stop'])
@@ -238,18 +240,20 @@ class ServiceTest(unittest.TestCase):
     def test_a_call_rings_here_once(self):
         class Stop(BaseException):  # the loop catches every Exception
             pass
-        answers = [FOUND, FOUND]
+        answers = [FOUND, FOUND, FOUND]
 
         def who(demo):
             if not answers:
                 raise Stop()
             return answers.pop()
         with mock.patch.object(self.service, '_who_rings', side_effect=who), \
-                mock.patch.object(self.service, 'ring') as ring, \
+                mock.patch.object(self.service, 'ring', side_effect=[False, True]) as ring, \
                 mock.patch.object(wc, 'POLL_SECONDS', 0):
             with self.assertRaises(Stop):
                 self.service.forever()
-        self.assertEqual(ring.call_count, 1)  # e.g. a reject that did not reach the server
+        # No page the first time: tried again; then once only (e.g. a reject
+        # that did not reach the server must not ring it again)
+        self.assertEqual(ring.call_count, 2)
 
     def test_no_answer_in_time(self):
         t = self.ring_in_background(dict(FOUND, secondsLeft=wc.ANSWER_MARGIN))

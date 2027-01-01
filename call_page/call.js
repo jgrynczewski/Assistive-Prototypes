@@ -134,7 +134,11 @@
           .then(function () {
             return camera ? room.localParticipant.setCameraEnabled(true).catch(device('camera')) : null;
           })
-          .then(function () { afterJoin(LK, camera); });
+          .then(function () { afterJoin(LK, camera); })
+          .catch(function (error) {  // the call goes on; the 30 s rule must still watch it
+            console.error(error);
+            if (room.remoteParticipants.size === 0) otherGone(); else otherHere();
+          });
       }, function (error) {
         console.error(error);
         ended('Nie udało się połączyć.');
@@ -172,7 +176,8 @@
           clearInterval(scanTimer);
           if (room) room.disconnect();
           showCall();
-          if (!reported) status('Rozmowa zakończona.');
+          if (next.message) status(next.message);  // never connected: why
+          else if (!reported) status('Rozmowa zakończona.');
         }
       })
       .catch(function () {})

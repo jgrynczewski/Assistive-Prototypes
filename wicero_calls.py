@@ -216,8 +216,8 @@ class Quiet(object):
                 pid = f.read().strip()
             # English headers whatever the system language
             out = subprocess.check_output(['pactl', 'list', 'sink-inputs'], stderr=subprocess.DEVNULL,
-                                          env=dict(os.environ, LC_ALL='C'))
-        except (IOError, OSError, subprocess.CalledProcessError):
+                                          env=dict(os.environ, LC_ALL='C'), timeout=3)
+        except (IOError, OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
             return []
         return sink_inputs_of(out.decode('utf-8', 'replace'), family(pid, parents()))
 
@@ -314,6 +314,10 @@ class Browser(object):
                 p.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 p.kill()
+        # A launcher may leave the browser itself running (a wrapper, a snap):
+        # every process with our profile folder goes, or the next call's page
+        # would open in it
+        run(['pkill', '-f', 'ap-rozmowa-'])
 
 
 # --- one call ----------------------------------------------------------------
@@ -332,6 +336,7 @@ class Call(object):
         # a browser on this computer reaches 127.0.0.1 too)
         self.key = binascii.hexlify(os.urandom(16)).decode('ascii')
         self.message = u''        # shown by the page (a failed answer)
+        self.seen = False         # the page asked for its state (the browser is up)
         self.settings = settings
         self.phase = 'ringing'
         self.asked = False        # presses count only after the first question
@@ -364,7 +369,10 @@ class Service(object):
 
     def page_state(self, key):
         call = self._mine(key)
-        return call.state() if call else {'phase': 'over'}
+        if not call:
+            return {'phase': 'over'}
+        call.seen = True
+        return call.state()
 
     def page_answer(self, key, yes):
         call = self._mine(key)
@@ -385,7 +393,8 @@ class Service(object):
                 demo = False
                 if found and found['callId'] not in self.handled:
                     self.handled.add(found['callId'])
-                    self.ring(found)
+                    if not self.ring(found):  # no page came up: the next poll tries again
+                        self.handled.discard(found['callId'])
             except Exception:
                 log.exception('loop')
             time.sleep(POLL_SECONDS)
@@ -401,13 +410,14 @@ class Service(object):
             return None
 
     def ring(self, found):
+        """-> False when the page never came up (no browser), else True."""
         call = Call(found, page_settings(read_parameters()))
         log.info('rings: %s (%s s)', call.id, int(call.deadline - time.time()))
         self.call = call
         self.quiet.start()
         try:
             if not self.browser.open('http://127.0.0.1:%d/#%s' % (PORT, call.key)):
-                return
+                return False
             self._ringing(call)
             if call.phase == 'call':
                 self._talking(call)
@@ -418,6 +428,7 @@ class Service(object):
             self.quiet.stop()
             self.call = None
             log.info('over: %s', call.id)
+        return call.seen
 
     def _ringing(self, call):
         """The bell and the question every REPEAT_SECONDS until an answer, the
@@ -429,12 +440,13 @@ class Service(object):
         while time.time() < call.deadline:
             if call.answer is not None:
                 break
-            if self.browser.process and self.browser.process.poll() is not None:
-                log.error('browser closed while ringing: %s', call.id)
-                return
-            self.quiet.refresh()
             if time.time() >= next_watch:
                 next_watch = time.time() + WATCH_SECONDS
+                self.quiet.refresh()
+                # Only once the page is up: a launcher handing over exits at once
+                if call.seen and self.browser.process and self.browser.process.poll() is not None:
+                    log.error('browser closed while ringing: %s', call.id)
+                    return
                 if self._finished(call):
                     log.info('caller gave up: %s', call.id)
                     return

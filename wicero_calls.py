@@ -152,7 +152,10 @@ SPEECH_LOCK_WORDS = threading.Lock()
 
 
 def play(path, wait=True):
-    return run(['paplay', '--property=application.name=' + VOICE_NAME, path], wait=wait)
+    if shutil.which('paplay'):
+        return run(['paplay', '--property=application.name=' + VOICE_NAME, path], wait=wait)
+    log.error('no paplay - aplay (may be muted in a call)')
+    return run(['aplay', '-q', path], wait=wait)
 
 
 def speech(text, path):
@@ -670,11 +673,14 @@ class Service(object):
             return
         path = word_file(choice)
         if path:
-            self._sound(path)
+            self._sound(path, word_of=call)
 
-    def _sound(self, path):
-        """Play `path` (stopping what plays) -> its player."""
+    def _sound(self, path, word_of=None):
+        """Play `path` (stopping what plays) -> its player. A scanned word
+        (`word_of` its call) never while the bell and the question are said."""
         with self.sound_lock:
+            if word_of is not None and word_of.asking:
+                return None
             if self.sound is not None:
                 self.sound.terminate()
             self.sound = play(path, wait=False)
@@ -688,13 +694,15 @@ class Service(object):
 
     def _say_out(self, path, still=lambda: True):
         """Play `path` to its end, or until `still()` turns False -> said whole."""
+        if not still():
+            return False
         player = self._sound(path)
         while player is not None and player.poll() is None:
             if not still():
                 self._silence()
                 return False
             time.sleep(0.05)
-        return True
+        return still() and self.sound is player  # not stopped or replaced meanwhile
 
     def page_ended(self, key):
         call = self._mine(key)
@@ -779,20 +787,34 @@ class Service(object):
         else:
             log.error('accept failed: %s %s', call.id, answered)
             call.message = ACCEPT_FAILED_TEXT
-            path = speech_file(ACCEPT_FAILED_TEXT)
-            if path:
-                self._say_out(path)
-                remove(path)
+            self._say_text(ACCEPT_FAILED_TEXT)
+
+    def _say_text(self, text, still=lambda: True):
+        """`text` in the service's own voice; milena_say when it cannot be made
+        (the user cannot read: the message must be heard)."""
+        path = speech_file(text)
+        if path:
+            self._say_out(path, still)
+            remove(path)
+        elif still():
+            run(['milena_say'] + text.split())
 
     def _ask(self, call):
         def still():
             return call.answer is None and call.phase == 'ringing'
-        question = speech_file(call.say)
+        made = {}
+        maker = threading.Thread(target=lambda: made.update(path=speech_file(call.say)), daemon=True)
+        maker.start()  # the question is made while the first bell rings
         try:
             while still() and clock() < call.deadline:
-                call.asking = True
-                if self._say_out(BELL, still) and question:
-                    self._say_out(question, still)
+                with self.sound_lock:
+                    call.asking = True
+                if self._say_out(BELL, still):
+                    maker.join(20)
+                    if made.get('path'):
+                        self._say_out(made['path'], still)
+                    elif still():
+                        run(['milena_say'] + call.say.split())
                 call.asking = False
                 if not still():
                     return
@@ -804,8 +826,9 @@ class Service(object):
                     waited += 0.5
         finally:
             call.asking = False
-            if question:
-                remove(question)
+            maker.join(20)
+            if made.get('path'):
+                remove(made['path'])
 
     def _page_up(self, call):
         """The page asks for its state every 0.3 s: up unless it never came or stopped."""

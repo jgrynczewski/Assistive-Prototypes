@@ -46,7 +46,9 @@ MAX_SENDERS = 5                     # plansza 2x3: 5 nadawcow + POWROT; wiecej -
 SENDER_PLACES = MAX_SENDERS - 1
 # Calling out: the "dzwonek" service (wicero_calls.py) places the call
 DIAL_URL = 'http://127.0.0.1:8790/dial'
+DIALING_URL = 'http://127.0.0.1:8790/dialing'
 DIAL_TIMEOUT = 3
+DIAL_COVER_SECONDS = 60             # AP keeps its presses until the call's page covers it (or the call ends)
 CONFIRM_TEXT = u'%s. Zadzwonić?'    # the name in the nominative only
 DIAL_FAILED_TEXT = u'Nie udało się zadzwonić.'
 NOBODY_TO_CALL_TEXT = u'Nie masz do kogo zadzwonić.'
@@ -241,9 +243,10 @@ class SendersBoard(PeopleBoard):
             if self:
                 say_then(error_text(e), lambda: self and _resume(self))
 
-        # Names only: "Mama, 2 nowe filmy" is for the films
+        # Names only: "Mama, 2 nowe filmy" is for the films; calls only with one person
         run_in_thread(lambda: [{'name': p['name'], 'conversationId': p['conversationId']}
-                               for p in wicero_client.get_recipients()],
+                               for p in wicero_client.get_recipients()
+                               if len(p.get('members') or [None]) == 1],
                       on_success, on_error)
 
 
@@ -275,6 +278,22 @@ def dial(person):
     except Exception as e:  # no service, a call going on (409), anything: not called
         _log.error('dial: %r', e)
         return False
+
+
+def wait_covered():
+    """In a thread, after dial(): until the call's page covers AP or the call
+    is over (DIAL_COVER_SECONDS at most) - presses in between would act on
+    AP's silenced boards (owner: the button does nothing once AP calls)."""
+    end = time.time() + DIAL_COVER_SECONDS
+    while time.time() < end:
+        try:
+            state = json.loads(urllib2.urlopen(DIALING_URL, timeout=DIAL_TIMEOUT).read()).get('state')
+        except Exception as e:
+            _log.error('dialing: %r', e)
+            return
+        if state != 'waiting':
+            return
+        time.sleep(0.5)
 
 
 class ConfirmCall(Board):
@@ -337,6 +356,8 @@ class ConfirmCall(Board):
 
         def worker():
             ok = dial(person)
+            if ok:
+                wait_covered()  # presses still swallowed here (calling)
             wx.CallAfter(called, ok)
         t = threading.Thread(target=worker)
         t.daemon = True

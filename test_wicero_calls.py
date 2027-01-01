@@ -544,7 +544,9 @@ class DialTest(ServiceTest):
             return dict(self.started)
         if method == 'POST':
             self.events.append(body['event'])
-            if body['event'] in ('cancel', 'end'):
+            if body['event'] == 'cancel' and getattr(self, 'answered_at_cancel', False):
+                self.status = 'active'  # answered just before: the cancel changes nothing
+            elif body['event'] in ('cancel', 'end'):
                 self.status = 'missed' if self.status == 'ringing' else 'ended'
             return {'status': self.status}
         return {'status': self.status}
@@ -586,6 +588,27 @@ class DialTest(ServiceTest):
         self.assertEqual(self.events, ['start conv1', 'cancel'])
         self.assertEqual(self.said[-1], u'Mama nie odbiera.')
         self.assertEqual(self.service.browser.closed, 1)
+
+    def test_answered_in_the_last_seconds_is_not_hung_up(self):
+        self.answered_at_cancel = True
+        with mock.patch.object(wc, 'RING_OUT', 0.3), mock.patch.object(wc, 'WATCH_SECONDS', 10):
+            self.dial()
+            self.wait_for(lambda: self.service.call is not None and self.service.call.phase == 'call')
+        self.assertNotIn(u'Mama nie odbiera.', self.said)
+        self.service.page_ended(self.service.call.key)
+        self.over()
+        self.assertEqual(self.events, ['start conv1', 'cancel', 'end'])
+
+    def test_ap_learns_when_the_page_covers_it(self):
+        self.assertEqual(self.service.dialing(), 'over')
+        self.dial(page=False)
+        self.wait_for(lambda: self.service.call is not None and self.service.call.id == 'out1')
+        self.assertEqual(self.service.dialing(), 'waiting')
+        self.service.page_state(self.service.call.key)
+        self.assertEqual(self.service.dialing(), 'shown')
+        self.status = 'rejected'
+        self.over()
+        self.assertEqual(self.service.dialing(), 'over')
 
     def test_rejected(self):
         self.dial()

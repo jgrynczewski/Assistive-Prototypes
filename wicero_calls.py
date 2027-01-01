@@ -786,6 +786,14 @@ class Service(object):
         threading.Thread(target=self._dial, args=(call, conversation_id), daemon=True).start()
         return True
 
+    def dialing(self):
+        """AP's question after /dial: 'waiting' - the page not up yet (AP keeps
+        its presses), 'shown' - the page covers AP, 'over' - no call any more."""
+        call = self.call
+        if call is None or call.phase == 'over':
+            return 'over'
+        return 'waiting' if call.asked_at is None else 'shown'
+
     def page_ended(self, key):
         call = self._mine(key)
         if call:
@@ -795,6 +803,9 @@ class Service(object):
     def forever(self):
         demo = self.demo
         while True:
+            if self.call is not None:  # calling out: a call ringing in waits for the next look
+                time.sleep(POLL_SECONDS)
+                continue
             try:
                 found = self._who_rings(demo)
                 demo = False
@@ -896,7 +907,14 @@ class Service(object):
             text = REJECTED_TEXT.format(call.name)
         else:
             if not call.over:
-                self._event(call, 'cancel')  # rang out here: a missed call for them
+                # Rang out here: a missed call for them - unless they answered in
+                # the last seconds (the watcher looks every few seconds)
+                answer = self._event(call, 'cancel')
+                if answer and answer.get('status') == 'active' and call.join.get('token'):
+                    with call.lock:
+                        call.status = 'active'
+                        call.phase = 'call'
+                    return
             text = NO_ANSWER_TEXT.format(call.name)
         log.info('not answered: %s (%s)', call.id, call.status)
         call.message = text
@@ -1080,6 +1098,10 @@ def handler_for(service):
             if self.path == '/state':
                 state = service.page_state(self.headers.get('X-Call-Key'))
                 return self._send(200, json.dumps(state).encode('utf-8'))
+            if self.path == '/dialing':  # AP only (a program: no Origin)
+                if self.headers.get('Origin') is not None:
+                    return self._send(403, b'{}')
+                return self._send(200, json.dumps({'state': service.dialing()}).encode('utf-8'))
             if self.path in FILES:
                 name, kind = FILES[self.path]
                 with open(os.path.join(PAGE_DIR, name), 'rb') as f:

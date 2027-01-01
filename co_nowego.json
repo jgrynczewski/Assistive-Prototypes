@@ -74,5 +74,9 @@
  {"id": "2026-12-30-wicero-strony-osob",
   "data": "2026-12-30",
   "tekst": "Na planszy z filmami od bliskich widać teraz wszystkie osoby, nawet gdy jest ich dużo. Przycisk Inne osoby pokazuje kolejne imiona.",
+  "wymaga": "wicero"},
+ {"id": "2027-01-01-wicero-rozmowy-wideo",
+  "data": "2027-01-01",
+  "tekst": "Bliscy mogą teraz do Ciebie dzwonić przez Wicero i będziecie się widzieć. Gdy ktoś dzwoni, usłyszysz dzwonek i pytanie, kto dzwoni. Wybierz TAK, żeby odebrać, albo NIE. W trakcie rozmowy przycisk nic nie robi, rozmowę kończy druga osoba.",
   "wymaga": "wicero"}
 ]

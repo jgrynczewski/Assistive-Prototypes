@@ -92,9 +92,13 @@ class VoiceTest(unittest.TestCase):
 
     def test_the_fallback_voice_is_stopped_with_all_it_started(self):
         process = mock.Mock(pid=4321)
+        process.poll.return_value = None
         with mock.patch.object(wc.subprocess, 'Popen', return_value=process) as popen, \
                 mock.patch.object(wc.os, 'killpg', create=True) as killpg:
-            wc.Group.start(['milena_say', 'x']).terminate()
+            group = wc.Group.start(['milena_say', 'x'])
+            group.terminate()
+            process.poll.return_value = 0  # ended: its group id is no longer ours
+            group.terminate()
         self.assertTrue(popen.call_args[1]['start_new_session'])
         killpg.assert_called_once_with(4321, wc.signal.SIGTERM)
 

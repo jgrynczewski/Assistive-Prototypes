@@ -223,6 +223,8 @@ class Group(object):
         return self.process.poll()
 
     def terminate(self):
+        if self.process.poll() is not None:
+            return  # ended: its group id may be someone else's by now
         try:
             os.killpg(self.process.pid, signal.SIGTERM)  # its own session: its group id = its pid
         except (OSError, AttributeError):  # gone already (AttributeError: no killpg off Linux)
@@ -1034,6 +1036,7 @@ def main():
     try:
         service.forever()
     finally:
+        service._silence()  # the fallback voice runs in its own session: stopped here
         service.browser.close()
         service.quiet.stop()
     return 0

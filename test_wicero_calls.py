@@ -376,6 +376,11 @@ class ServiceTest(unittest.TestCase):
             t.join(3)
         self.assertEqual(stopped, ['milena'])
 
+    def test_nothing_sounds_once_the_service_closes(self):
+        self.service._silence(closing=True)
+        self.assertIsNone(self.service._sound('x.wav'))
+        self.assertEqual(self.played, [])
+
     def test_a_press_stops_the_question_at_once(self):
         self.playing.add('question.wav')
         t = self.ring_in_background()

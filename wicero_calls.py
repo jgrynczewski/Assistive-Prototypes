@@ -679,6 +679,7 @@ class Service(object):
         # One speaker: each sound stops the one before; a press or the end stops it at once
         self.sound = None
         self.sound_lock = threading.Lock()  # held only to swap the player
+        self.closing = False                # the service ends: no sound starts any more
         self.browser = Browser()
 
     # The page's requests (PageHandler); `key` - the page's own call
@@ -714,7 +715,7 @@ class Service(object):
         """Play `path` (stopping what plays) -> its player. A scanned word
         (`word_of` its call) never while the bell and the question are said."""
         with self.sound_lock:
-            if word_of is not None and word_of.asking:
+            if self.closing or (word_of is not None and word_of.asking):
                 return None
             if self.sound is not None:
                 self.sound.terminate()
@@ -722,8 +723,9 @@ class Service(object):
             self.sound = Group.start(path) if isinstance(path, list) else play(path, wait=False)
             return self.sound
 
-    def _silence(self):
+    def _silence(self, closing=False):
         with self.sound_lock:
+            self.closing = self.closing or closing
             if self.sound is not None:
                 self.sound.terminate()
                 self.sound = None
@@ -1036,7 +1038,7 @@ def main():
     try:
         service.forever()
     finally:
-        service._silence()  # the fallback voice runs in its own session: stopped here
+        service._silence(closing=True)  # the fallback voice runs in its own session: stopped, none after
         service.browser.close()
         service.quiet.stop()
     return 0

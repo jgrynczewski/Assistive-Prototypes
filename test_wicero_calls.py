@@ -285,6 +285,20 @@ class ServiceTest(unittest.TestCase):
         self.assertFalse(t.is_alive())
         self.assertEqual(self.service.quiet.log, ['start', 'stop'])
 
+    def test_the_watcher_survives_an_error(self):
+        replies = [ValueError('bad body'), {'status': 'missed'}]
+
+        def api(method, endpoint, body=None, timeout=None):
+            reply = replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+        with mock.patch.object(wc, 'api', side_effect=api):
+            t = self.ring_in_background()
+            t.join(3)
+        self.assertFalse(t.is_alive())  # the second look saw the caller give up
+        self.assertEqual(replies, [])
+
     def test_no_answer_in_time(self):
         t = self.ring_in_background(dict(FOUND, secondsLeft=wc.ANSWER_MARGIN))
         t.join(3)

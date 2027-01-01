@@ -151,8 +151,11 @@ class ApiError(Exception):
 
 
 def api(method, endpoint, body=None, timeout=TIMEOUT):
-    with open(TOKEN_FILE) as f:
-        token = f.read().strip()
+    try:
+        with open(TOKEN_FILE) as f:
+            token = f.read().strip()
+    except IOError as e:
+        raise ApiError(repr(e))
     data = json.dumps(body).encode('utf-8') if body is not None else None
     req = urllib.request.Request(BASE_URL + '/' + endpoint, data=data, method=method, headers={
         'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'})
@@ -547,19 +550,29 @@ class Service(object):
         next_alive = clock() + ALIVE_SECONDS
         while call.phase != 'over':
             time.sleep(WATCH_SECONDS)
+            try:
+                if self._watch_once(call, next_alive):
+                    return
+            except Exception:  # never dies silently: logged, watching goes on
+                log.exception('watch %s', call.id)
             if call.phase == 'call' and clock() >= next_alive:
                 next_alive = clock() + ALIVE_SECONDS
-                answer = self._event(call, 'alive', LOOP_TIMEOUT)
-                status = answer.get('status') if answer else None
-            else:
-                try:
-                    status = api('GET', 'v1/calls/' + call.id, timeout=LOOP_TIMEOUT).get('status')
-                except ApiError as e:
-                    log.warning('call %s: %s', call.id, e)
-                    status = None
-            if status is not None and status not in ('ringing', 'active'):
-                call.over = True
-                return
+
+    def _watch_once(self, call, next_alive):
+        """One look at the server -> True when the call is over there."""
+        if call.phase == 'call' and clock() >= next_alive:
+            answer = self._event(call, 'alive', LOOP_TIMEOUT)
+            status = answer.get('status') if answer else None
+        else:
+            try:
+                status = api('GET', 'v1/calls/' + call.id, timeout=LOOP_TIMEOUT).get('status')
+            except ApiError as e:
+                log.warning('call %s: %s', call.id, e)
+                status = None
+        if status is not None and status not in ('ringing', 'active'):
+            call.over = True
+            return True
+        return False
 
     def _event(self, call, event, timeout=TIMEOUT):
         """accept / reject / end wait the full time (the server may be slow

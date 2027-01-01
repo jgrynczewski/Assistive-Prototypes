@@ -35,6 +35,7 @@ from __future__ import print_function
 import binascii
 import json
 import logging
+import random
 import logging.handlers
 import os
 import shutil
@@ -252,7 +253,9 @@ class Quiet(object):
         In the service's own thread, between calls: nothing else writes the file."""
         deadline = clock() + FORGET_SECONDS
         left = set()
-        for name in sorted(load_muted()):
+        names = list(load_muted())
+        random.shuffle(names)  # one name failing every time never holds back the rest
+        for name in names:
             if clock() >= deadline or not forget(name):
                 left.add(name)
         save_muted(left)
@@ -811,6 +814,7 @@ def main():
     lock = single()
     if lock is None:
         return 0  # already running
+    signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))  # before anything starts a player
     service = Service(demo)
     service.quiet.stop()  # a flag or a mute left by a broken run
     try:
@@ -819,7 +823,6 @@ def main():
         log.exception('port %d taken - no calls on this computer', PORT)
         return 1
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
     log.info('start (port %d%s)', PORT, ', demo' if demo else '')
     try:
         service.forever()

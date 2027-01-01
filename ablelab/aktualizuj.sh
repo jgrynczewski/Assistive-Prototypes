@@ -312,7 +312,7 @@ if [ "$DRYRUN" = 1 ]; then
     exit 0
 fi
 
-say "Instaluje nowosci. Chwileczke."
+say "Instaluję nowości. Chwileczkę."
 
 # 2. kopia danych Kompana
 if [ -d "$DANE_DIR" ]; then

@@ -119,16 +119,25 @@ def load_tiles():
 
 def open_przygody(parent, failed=None):
     """Wejscie z planszy gier. parent.stoper jest zatrzymany przez wywolujacego.
-    failed() - called when the board could not be loaded (parent stays)."""
+    failed(text) - instead of saying text and resuming the parent, when the
+    board could not be loaded or built (parent stays)."""
+
+    def make(data):
+        adventures = AdventuresBoard(parent, data)
+        adventures.Show(True)
+        return adventures
 
     def on_success(data):
-        AdventuresBoard(parent, data).Show(True)
+        if board.build(lambda: make(data)) is None:  # failed while being built - taken down
+            on_error(gra_client.GraError('server', 'board'))
+            return
         parent.Hide()
 
     def on_error(e):
-        say(gra.error_text(e))
         if failed:
-            failed()
+            failed(gra.error_text(e))
+            return
+        say(gra.error_text(e))
         resume(parent)
 
     gra.run_in_thread(load_tiles, on_success, on_error)

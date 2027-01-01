@@ -198,8 +198,6 @@ class Quiet(object):
         self.smplayer = False
         self.on = threading.Event()
         self.lock = threading.Lock()  # refresh (its thread) and stop never interleave
-        self.forget_lock = threading.Lock()  # one forgetting pass at a time
-        self.forgetting = None
 
     def start(self):
         open(CALL_FLAG, 'w').close()
@@ -245,17 +243,19 @@ class Quiet(object):
             os.remove(CALL_FLAG)
         except OSError:
             pass
-        # AP and the music are back at once; PulseAudio forgets in the background
-        self.forgetting = threading.Thread(target=self._forget_all, daemon=True)
-        self.forgetting.start()
+        self.forget_all()  # after AP and the music are back; no call runs now
 
-    def _forget_all(self):
-        """Every kept name (also of a broken run); one not forgotten waits
-        for the next time (PulseAudio not up yet at the start, ...)."""
-        with self.forget_lock:
-            done = {name for name in load_muted() if forget(name)}
-            with self.lock:  # a new call may have kept (and muted) names meanwhile
-                save_muted((load_muted() - done) | self.names)
+    @staticmethod
+    def forget_all():
+        """Every kept name (also of a broken run), FORGET_SECONDS at most in
+        all; one not forgotten waits for the next time (PulseAudio not up yet).
+        In the service's own thread, between calls: nothing else writes the file."""
+        deadline = clock() + FORGET_SECONDS
+        left = set()
+        for name in sorted(load_muted()):
+            if clock() >= deadline or not forget(name):
+                left.add(name)
+        save_muted(left)
 
     @staticmethod
     def _running(name):
@@ -310,36 +310,32 @@ def load_muted():
 
 def save_muted(names):
     try:
-        with open(MUTED_FILE, 'w') as f:
+        with open(MUTED_FILE + '.new', 'w') as f:
             json.dump(sorted(names), f)
+        os.replace(MUTED_FILE + '.new', MUTED_FILE)  # never half written
     except (IOError, OSError) as e:
         log.warning('muted: %s', e)
 
 
-# module-stream-restore.id prefix -> the stream property it is remembered by
-RESTORE_PROPERTIES = {'sink-input-by-application-name:': 'application.name',
-                      'sink-input-by-media-role:': 'media.role',
-                      'sink-input-by-application-id:': 'application.id'}
-# (not by-media-name: paplay always has an application.name, taken first)
 FORGET_NAME = 'ap-wicero-odcisz'
-FORGET_TRIES = 3
+FORGET_TRIES = 2
+FORGET_SECONDS = 5  # all the names after a call, at most
 
 
 def forget(name):
     """PulseAudio forgets the mute for `name` -> True when done. A silent
-    stream with that name starts (muted by PulseAudio's memory) and is
-    unmuted - remembered so; done only when a fresh one starts unmuted."""
-    prop = next(((RESTORE_PROPERTIES[p], name[len(p):]) for p in RESTORE_PROPERTIES
-                 if name.startswith(p)), None)
-    if prop is None:
-        log.warning('forget %s: unknown kind', name)
-        return True  # nothing to do with it: not kept for ever
+    stream kept under that very entry (module-stream-restore.id set on it)
+    starts muted by PulseAudio's memory and is unmuted - remembered so; done
+    when a fresh one starts unmuted."""
+    if not name.startswith('sink-input-'):
+        log.error('forget %s: not a sound going out', name)
+        return True  # never kept for ever
     if not shutil.which('paplay'):
         return False
-    key, value = prop
     for _ in range(FORGET_TRIES):
         player = run(['paplay', '--raw', '--rate=8000', '--channels=1', '--format=s16le',
-                      '--stream-name=' + FORGET_NAME, '--property=%s=%s' % (key, value), SILENCE],
+                      '--stream-name=' + FORGET_NAME, '--property=module-stream-restore.id=' + name,
+                      SILENCE],
                      wait=False)
         if player is None:
             return False
@@ -352,9 +348,9 @@ def forget(name):
                 log.warning('forget %s: no stream', name)
                 return False  # PulseAudio not up yet: next time
             sink_input, muted, restored_as = found
-            if restored_as != name:  # not the entry kept: cannot tell, keep it
-                log.warning('forget %s: the stream is %s', name, restored_as)
-                return False
+            if restored_as != name:  # PulseAudio did not take it: retrying will not help
+                log.error('forget %s: the stream is kept as %s', name, restored_as)
+                return True
             if not muted:
                 return True
             run(['pactl', 'set-sink-input-mute', sink_input, '0'])
@@ -815,8 +811,8 @@ def main():
     lock = single()
     if lock is None:
         return 0  # already running
-    Quiet().stop()  # a flag or a mute left by a broken run
     service = Service(demo)
+    service.quiet.stop()  # a flag or a mute left by a broken run
     try:
         server = PageServer(('127.0.0.1', PORT), handler_for(service))
     except OSError:

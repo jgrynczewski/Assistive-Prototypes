@@ -101,11 +101,6 @@ class CheckTest(unittest.TestCase):
                          u'Od ostatniego razu Twoje wiersze przeczytano 2 razy.')
         self.assertIsNone(sf.check(self.my_works, wednesday + datetime.timedelta(days=1), self.path))
 
-    def test_clock_gone_back_is_not_a_new_week(self):
-        sf.check(self.my_works, MONDAY, self.path)
-        self.works = [work('poem', 5, 1)]
-        self.assertIsNone(sf.check(self.my_works, MONDAY - datetime.timedelta(days=30), self.path))
-        self.assertEqual(self.calls, 1)
 
     def test_error_keeps_the_totals(self):
         sf.check(self.my_works, MONDAY, self.path)

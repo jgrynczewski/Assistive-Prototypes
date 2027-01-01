@@ -37,9 +37,9 @@ def week_monday(today):
 
 
 def due(state, today):
-    """This week not told yet (the Monday it was told for is kept). A week
-    before the kept one (a clock gone back after boot) - not due either."""
-    return week_monday(today).isoformat() > ((state or {}).get('monday') or '')
+    """This week not told yet (the Monday it was told for is kept). A wrong
+    clock at start is not guarded (accepted: the computer sets it from the net)."""
+    return (state or {}).get('monday') != week_monday(today).isoformat()
 
 
 def _count(value):

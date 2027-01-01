@@ -147,6 +147,7 @@ VOICE_NAME = 'ap-wicero-dzwonek'
 VOICE_DIR = os.path.join(os.path.expanduser('~'), '.ap', 'ap-wicero-glos')
 MILENA = '/tmp/milena_say_out.wav'  # milena_say's file (its script, AP computer)
 WORDS = {'yes': u'TAK', 'no': u'NIE'}
+SPEECH_LOCK = threading.Lock()
 
 
 def play(path, wait=True):
@@ -164,34 +165,47 @@ def speech(text, path):
         return False
     if MILENA not in script:
         return False
-    lines = [line for line in script.replace(MILENA, path).splitlines()
+    new = path + '.new'  # made aside, put in place whole: never a half file in use
+    lines = [line for line in script.replace(MILENA, new).splitlines()
              if not line.strip().startswith(('aplay', 'paplay'))]
-    try:
-        os.makedirs(VOICE_DIR, exist_ok=True)
-        if os.path.exists(path):
-            os.remove(path)
-        subprocess.call(['bash', '-c', '\n'.join(lines), 'milena_say'] + text.split(),
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        log.warning('speech: %s', e)
-        return False
-    return os.path.exists(path)
+    with SPEECH_LOCK:  # one at a time (piper is heavy; the start-up words, a question)
+        try:
+            os.makedirs(VOICE_DIR, exist_ok=True)
+            if os.path.exists(new):
+                os.remove(new)
+            subprocess.call(['bash', '-c', '\n'.join(lines), 'milena_say'] + text.split(),
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+            if os.path.getsize(new) < 1000:
+                raise OSError('empty speech')
+            os.replace(new, path)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            log.warning('speech: %s', e)
+            return False
+    return True
 
 
 def say(text):
-    """Milena's voice, as everywhere in AP; waits until said."""
-    path = os.path.join(VOICE_DIR, 'mowa.wav')
+    """Milena's voice, as everywhere in AP; waits until said. Each text its
+    own file (a question and a failure never share one)."""
+    path = os.path.join(VOICE_DIR, 'mowa-%s.wav' % binascii.hexlify(os.urandom(4)).decode())
     if shutil.which('paplay') and speech(text, path):
         play(path)
+        try:
+            os.remove(path)
+        except OSError:
+            pass
     else:
+        log.error('own voice not made - milena_say (may be muted in a call)')
         run(['milena_say'] + text.split())
 
 
 def word_file(choice):
-    """TAK / NIE said once ahead (speaking them takes ~1 s) -> its file or None."""
+    """TAK / NIE made ahead -> its file, or None (then made in the background:
+    never waited for while scanning)."""
     path = os.path.join(VOICE_DIR, choice + '.wav')
-    if os.path.exists(path) or speech(WORDS[choice], path):
+    if os.path.exists(path):
         return path
+    threading.Thread(target=speech, args=(WORDS[choice], path), daemon=True).start()
     return None
 
 
@@ -199,6 +213,7 @@ def bell():
     if shutil.which('paplay'):
         play(BELL)
     elif shutil.which('aplay'):
+        log.error('no paplay - the bell by aplay (may be muted in a call)')
         run(['aplay', '-q', BELL])
 
 
@@ -595,6 +610,7 @@ class Call(object):
         self.join = None          # {url, token} once answered
         self.answer = None        # True / False from the page
         self.ended = False        # the page: the other person is gone / the room closed
+        self.scanned = 'yes'      # the page's highlighted choice (scanning starts at TAK)
         self.over = False         # the server: the call ended (the caller gave up, hung up)
         self.lock = threading.Lock()
 
@@ -633,13 +649,18 @@ class Service(object):
         call = self._mine(key)
         if call and call.phase == 'ringing' and call.asked and call.answer is None:
             call.answer = bool(yes)
+            with self.voice:
+                self._quiet_word()  # the choice made: its word stops
 
     def page_scanned(self, key, choice):
         """The page highlighted TAK / NIE: said aloud, as AP's scanning does -
         not over the bell and the question."""
         call = self._mine(key)
-        if not call or call.phase != 'ringing' or not call.asked or call.answer is not None \
-                or choice not in WORDS or not self.voice.acquire(False):
+        if not call or choice not in WORDS:
+            return
+        call.scanned = choice  # said after the question if dropped now
+        if call.phase != 'ringing' or not call.asked or call.answer is not None \
+                or not self.voice.acquire(False):
             return
         try:
             self._quiet_word()
@@ -698,6 +719,8 @@ class Service(object):
                 self._talking(call)
         finally:
             call.phase = 'over'
+            with self.voice:
+                self._quiet_word()
             time.sleep(3 if call.message else 1)  # the page shows the end (or why)
             self.browser.close()
             self.quiet.stop()
@@ -736,7 +759,9 @@ class Service(object):
         else:
             log.error('accept failed: %s %s', call.id, answered)
             call.message = ACCEPT_FAILED_TEXT
-            say(ACCEPT_FAILED_TEXT)
+            with self.voice:  # not over a question still being said
+                self._quiet_word()
+                say(ACCEPT_FAILED_TEXT)
 
     def _ask(self, call):
         while call.phase == 'ringing' and call.answer is None and clock() < call.deadline:
@@ -747,6 +772,7 @@ class Service(object):
                     return
                 say(call.say)
             call.asked = True
+            self.page_scanned(call.key, call.scanned)  # the word highlighted now, heard
             waited = 0
             while waited < REPEAT_SECONDS and call.answer is None and call.phase == 'ringing':
                 time.sleep(0.5)

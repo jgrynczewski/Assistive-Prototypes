@@ -80,9 +80,15 @@ class VoiceTest(unittest.TestCase):
                 mock.patch.object(wc.os.path, 'exists', return_value=False):
             wc.speech(u'Dzwoni Ala.', '/home/x/.ap/ap-wicero-glos/mowa.wav')
         code = ran[0][2]
-        self.assertIn('--output_file /home/x/.ap/ap-wicero-glos/mowa.wav', code)
+        self.assertIn('--output_file /home/x/.ap/ap-wicero-glos/mowa.wav.new', code)  # put in place whole
         self.assertNotIn('aplay', code)
         self.assertEqual(ran[0][3:], ['milena_say', u'Dzwoni', u'Ala.'])
+
+    def test_a_missing_word_is_made_aside_never_waited_for(self):
+        with mock.patch.object(wc.os.path, 'exists', return_value=False), \
+                mock.patch.object(wc.threading, 'Thread') as thread:
+            self.assertIsNone(wc.word_file('no'))
+        thread.assert_called_once()
 
     def test_own_sounds_under_own_name(self):
         with mock.patch.object(wc, 'run') as run:
@@ -324,6 +330,7 @@ class ServiceTest(unittest.TestCase):
             key = self.service.call.key
             self.service.page_scanned(key, 'yes')  # before the question: silent
             self.wait_for(lambda: self.service.call.asked)
+            self.wait_for(lambda: said == ['yes.wav'])  # after the question: the word highlighted
             self.service.page_scanned(key, 'yes')
             self.service.page_scanned('other key', 'no')  # not this call's page
             self.service.page_scanned(key, 'maybe')
@@ -331,7 +338,8 @@ class ServiceTest(unittest.TestCase):
                 self.service.page_scanned(key, 'no')
             self.service.page_answer(key, False)
             t.join(3)
-        self.assertEqual(said, ['yes.wav'])
+        self.assertEqual(said, ['yes.wav', 'yes.wav'])
+        self.assertEqual(self.service.call, None)
 
     def wait_for(self, check, seconds=3):
         end = time.time() + seconds

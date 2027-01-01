@@ -349,6 +349,21 @@ class ServiceTest(unittest.TestCase):
             t.join(3)
         self.assertEqual([p for p in self.played if p.endswith('s.wav')], ['yes.wav'])
 
+    def test_the_fallback_voice_is_stopped_by_a_press_too(self):
+        stopped = []
+        player = mock.Mock()
+        player.poll.return_value = None
+        player.terminate.side_effect = lambda: stopped.append('milena')
+        with mock.patch.object(wc, 'speech_file', return_value=None), \
+                mock.patch.object(wc, 'run', return_value=player) as run:
+            t = self.ring_in_background()
+            self.wait_for(lambda: any(c[0][0][:1] == ['milena_say'] for c in run.call_args_list))
+            call = self.service.call
+            call.asked = True
+            self.service.page_answer(call.key, False)
+            t.join(3)
+        self.assertEqual(stopped, ['milena'])
+
     def test_a_press_stops_the_question_at_once(self):
         self.playing.add('question.wav')
         t = self.ring_in_background()

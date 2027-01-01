@@ -204,6 +204,14 @@ def speech_file(text):
     return None
 
 
+def fallback_voice(text):
+    """The own voice could not be made: milena_say - better than silence for
+    a user who cannot read, though it may be muted in a call and shares its
+    file with AP (logged)."""
+    log.error('fallback voice (milena_say): %s', text)
+    return ['milena_say'] + text.split()
+
+
 WORDS_BEING_MADE = set()
 
 
@@ -683,7 +691,8 @@ class Service(object):
                 return None
             if self.sound is not None:
                 self.sound.terminate()
-            self.sound = play(path, wait=False)
+            # a file, or a command (the fallback voice) - stopped the same way
+            self.sound = run(path, wait=False) if isinstance(path, list) else play(path, wait=False)
             return self.sound
 
     def _silence(self):
@@ -796,8 +805,8 @@ class Service(object):
         if path:
             self._say_out(path, still)
             remove(path)
-        elif still():
-            run(['milena_say'] + text.split())
+        else:
+            self._say_out(fallback_voice(text), still)
 
     def _ask(self, call):
         def still():
@@ -813,8 +822,8 @@ class Service(object):
                     maker.join(20)
                     if made.get('path'):
                         self._say_out(made['path'], still)
-                    elif still():
-                        run(['milena_say'] + call.say.split())
+                    else:
+                        self._say_out(fallback_voice(call.say), still)
                 call.asking = False
                 if not still():
                     return

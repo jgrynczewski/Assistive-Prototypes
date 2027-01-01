@@ -66,6 +66,49 @@ class QuietTest(unittest.TestCase):
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+class VoiceTest(unittest.TestCase):
+    def test_speech_uses_milena_say_with_its_own_file_and_does_not_play(self):
+        script = os.path.join(HERE, '.test_milena_say')
+        with open(script, 'w') as f:
+            f.write('#!/bin/bash\necho "$*" | piper --output_file /tmp/milena_say_out.wav\n'
+                    'aplay -q /tmp/milena_say_out.wav 2>/dev/null\n')
+        self.addCleanup(os.remove, script)
+        ran = []
+        with mock.patch.object(wc.shutil, 'which', return_value=script), \
+                mock.patch.object(wc.subprocess, 'call', side_effect=lambda a, **k: ran.append(a)), \
+                mock.patch.object(wc.os, 'makedirs'), \
+                mock.patch.object(wc.os.path, 'exists', return_value=False):
+            wc.speech(u'Dzwoni Ala.', '/home/x/.ap/ap-wicero-glos/mowa.wav')
+        code = ran[0][2]
+        self.assertIn('--output_file /home/x/.ap/ap-wicero-glos/mowa.wav.new', code)  # put in place whole
+        self.assertNotIn('aplay', code)
+        self.assertEqual(ran[0][3:], ['milena_say', u'Dzwoni', u'Ala.'])
+
+    def test_a_missing_word_is_made_aside_never_waited_for(self):
+        with mock.patch.object(wc.os.path, 'exists', return_value=False), \
+                mock.patch.object(wc.threading, 'Thread') as thread:
+            self.assertIsNone(wc.word_file('no'))
+        thread.assert_called_once()
+
+    def test_the_fallback_voice_is_stopped_with_all_it_started(self):
+        process = mock.Mock(pid=4321)
+        process.poll.return_value = None
+        with mock.patch.object(wc.subprocess, 'Popen', return_value=process) as popen, \
+                mock.patch.object(wc.os, 'killpg', create=True) as killpg:
+            group = wc.Group.start(['milena_say', 'x'])
+            group.terminate()
+            process.poll.return_value = 0  # ended: its group id is no longer ours
+            group.terminate()
+        self.assertTrue(popen.call_args[1]['start_new_session'])
+        killpg.assert_called_once_with(4321, wc.signal.SIGTERM)
+
+    def test_own_sounds_under_own_name(self):
+        with mock.patch.object(wc, 'run') as run, \
+                mock.patch.object(wc.shutil, 'which', return_value='/usr/bin/paplay'):
+            wc.play('/x.wav')
+        self.assertIn('--property=application.name=ap-wicero-dzwonek', run.call_args[0][0])
+
+
 class QuietStopTest(unittest.TestCase):
     def setUp(self):
         self.file = os.path.join(HERE, '.test_muted.json')
@@ -243,6 +286,7 @@ class ServiceTest(unittest.TestCase):
 
     def setUp(self):
         self.events = []
+        self.played, self.playing, self.stopped = [], set(), []
         self.status = 'ringing'
         self.service = wc.Service()
         self.service.browser = FakeBrowser()
@@ -250,8 +294,9 @@ class ServiceTest(unittest.TestCase):
         self.accept_fails = False
         patches = [
             mock.patch.object(wc, 'api', side_effect=self.api),
-            mock.patch.object(wc, 'bell'),
-            mock.patch.object(wc, 'say'),
+            mock.patch.object(wc, 'play', side_effect=self.play),
+            mock.patch.object(wc, 'speech_file', return_value='question.wav'),
+            mock.patch.object(wc, 'remove'),
             mock.patch.object(wc, 'read_parameters', return_value={'timeGap': '1000'}),
             mock.patch.object(wc, 'WATCH_SECONDS', 0.05),
             mock.patch.object(wc, 'REPEAT_SECONDS', 0.2),
@@ -260,6 +305,14 @@ class ServiceTest(unittest.TestCase):
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
+
+    def play(self, path, wait=True):
+        """Every sound ends at once - unless a test holds `self.playing`."""
+        self.played.append(path)
+        player = mock.Mock()
+        player.poll.side_effect = lambda: None if path in self.playing else 0
+        player.terminate.side_effect = lambda: self.stopped.append(path)
+        return player
 
     def api(self, method, endpoint, body=None, timeout=None):
         if method == 'POST':
@@ -290,6 +343,54 @@ class ServiceTest(unittest.TestCase):
                     time_sleep(0.02)
             threading.Thread(target=ask, daemon=True).start()
         return t
+
+    def test_scanned_words_only_after_the_question_never_over_it(self):
+        with mock.patch.object(wc, 'word_file', side_effect=lambda c: c + '.wav'):
+            self.playing.add('question.wav')  # the question is being said
+            t = self.ring_in_background()
+            self.wait_for(lambda: 'question.wav' in self.played)
+            key = self.service.call.key
+            self.service.page_scanned(key, 'yes')  # over the question: silent
+            self.playing.clear()
+            self.wait_for(lambda: self.service.call.asked)
+            self.service.page_scanned(key, 'yes')
+            self.service.page_scanned('other key', 'no')  # not this call's page
+            self.service.page_scanned(key, 'maybe')
+            self.assertEqual(self.service.call.round, 1)
+            self.service.page_answer(key, False)
+            t.join(3)
+        self.assertEqual([p for p in self.played if p.endswith('s.wav')], ['yes.wav'])
+
+    def test_the_fallback_voice_is_stopped_by_a_press_too(self):
+        stopped = []
+        player = mock.Mock()
+        player.poll.return_value = None
+        player.terminate.side_effect = lambda: stopped.append('milena')
+        with mock.patch.object(wc, 'speech_file', return_value=None), \
+                mock.patch.object(wc.Group, 'start', return_value=player) as start:
+            t = self.ring_in_background()
+            self.wait_for(lambda: any(c[0][0][:1] == ['milena_say'] for c in start.call_args_list))
+            call = self.service.call
+            call.asked = True
+            self.service.page_answer(call.key, False)
+            t.join(3)
+        self.assertEqual(stopped, ['milena'])
+
+    def test_nothing_sounds_once_the_service_closes(self):
+        self.service._silence(closing=True)
+        self.assertIsNone(self.service._sound('x.wav'))
+        self.assertEqual(self.played, [])
+
+    def test_a_press_stops_the_question_at_once(self):
+        self.playing.add('question.wav')
+        t = self.ring_in_background()
+        self.wait_for(lambda: 'question.wav' in self.played)
+        call = self.service.call
+        call.asked = True  # a repeated question: presses count
+        self.service.page_answer(call.key, False)
+        self.assertIn('question.wav', self.stopped)  # not said to its end
+        t.join(3)
+        self.assertEqual(self.events, ['reject'])
 
     def wait_for(self, check, seconds=3):
         end = time.time() + seconds
@@ -360,7 +461,7 @@ class ServiceTest(unittest.TestCase):
         self.service.page_answer(call.key, True)
         self.wait_for(lambda: call.message == wc.ACCEPT_FAILED_TEXT)
         t.join(3)
-        wc.say.assert_any_call(wc.ACCEPT_FAILED_TEXT)
+        wc.speech_file.assert_any_call(wc.ACCEPT_FAILED_TEXT)
         self.assertEqual(self.service.quiet.log, ['start', 'stop'])
 
     def test_a_page_that_stops_asking_ends_the_ringing(self):

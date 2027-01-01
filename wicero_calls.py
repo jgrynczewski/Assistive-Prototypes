@@ -11,8 +11,9 @@ PISAK or a game:
 - somebody rings: AP falls silent (its sounds muted, its announcer holds -
   CALL_FLAG), a film or music in smplayer pauses, the browser opens on top of
   everything with "Dzwoni X. Odebrać?", the bell and the question every
-  REPEAT_SECONDS; NIE / TAK by scanning, starting from NIE, presses counted
-  only after the question was said;
+  REPEAT_SECONDS; TAK / NIE by scanning, starting from TAK (owner 2027-01-01,
+  #229), each highlighted word said aloud, presses counted only after the
+  question was said;
 - TAK: the service answers the call (accept) and the same page shows the
   video; "alive" every ALIVE_SECONDS; the other person ends the call - the
   browser closes and everything is as it was;
@@ -139,16 +140,127 @@ def run(args, wait=True):
         return None
 
 
-def say(text):
-    """Milena's voice, as everywhere in AP; waits until said."""
-    run(['milena_say'] + text.split())
+# The service's own sounds: under its own PulseAudio name (never muted by
+# Quiet, whose mutes of "aplay" / "paplay" in AP would otherwise hit them too)
+# and its own speech files (milena_say writes one shared file, AP speaks too)
+VOICE_NAME = 'ap-wicero-dzwonek'
+VOICE_DIR = os.path.join(os.path.expanduser('~'), '.ap', 'ap-wicero-glos')
+MILENA = '/tmp/milena_say_out.wav'  # milena_say's file (its script, AP computer)
+WORDS = {'yes': u'TAK', 'no': u'NIE'}
+SPEECH_LOCK = threading.Lock()
+SPEECH_LOCK_WORDS = threading.Lock()
 
 
-def bell():
-    for player in (['paplay', BELL], ['aplay', '-q', BELL]):
-        if shutil.which(player[0]):
-            run(player)
-            return
+def play(path, wait=True):
+    if shutil.which('paplay'):
+        return run(['paplay', '--property=application.name=' + VOICE_NAME, path], wait=wait)
+    log.error('no paplay - aplay (may be muted in a call)')
+    return run(['aplay', '-q', path], wait=wait)
+
+
+def speech(text, path):
+    """`text` in milena_say's voice into `path` (its own script, with its own
+    file instead of the shared one and without playing) -> True when made."""
+    script_path = shutil.which('milena_say')
+    try:
+        with open(script_path) as f:
+            script = f.read()
+    except (TypeError, IOError, OSError):
+        return False
+    if MILENA not in script:
+        return False
+    new = path + '.new'  # made aside, put in place whole: never a half file in use
+    lines = [line for line in script.replace(MILENA, new).splitlines()
+             if not line.strip().startswith(('aplay', 'paplay'))]
+    with SPEECH_LOCK:  # one at a time (piper is heavy; the start-up words, a question)
+        try:
+            os.makedirs(VOICE_DIR, exist_ok=True)
+            if os.path.exists(new):
+                os.remove(new)
+            subprocess.call(['bash', '-c', '\n'.join(lines), 'milena_say'] + text.split(),
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+            if os.path.getsize(new) < 1000:
+                raise OSError('empty speech')
+            os.replace(new, path)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            log.warning('speech: %s', e)
+            return False
+    return True
+
+
+def remove(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def speech_file(text):
+    """`text` said into its own new file -> the path, or None."""
+    path = os.path.join(VOICE_DIR, 'mowa-%s.wav' % binascii.hexlify(os.urandom(4)).decode())
+    if shutil.which('paplay') and speech(text, path):
+        return path
+    log.error('own voice not made: %s', text)
+    return None
+
+
+class Group(object):
+    """A command with all it starts (milena_say: bash, piper, aplay) - stopped together."""
+
+    def __init__(self, process):
+        self.process = process
+
+    @classmethod
+    def start(cls, args):
+        try:
+            return cls(subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                        start_new_session=True))
+        except OSError as e:
+            log.warning('%s: %s', args[0], e)
+            return None
+
+    def poll(self):
+        return self.process.poll()
+
+    def terminate(self):
+        if self.process.poll() is not None:
+            return  # ended: its group id may be someone else's by now
+        try:
+            os.killpg(self.process.pid, signal.SIGTERM)  # its own session: its group id = its pid
+        except (OSError, AttributeError):  # gone already (AttributeError: no killpg off Linux)
+            self.process.terminate()
+
+
+def fallback_voice(text):
+    """The own voice could not be made: milena_say - better than silence for
+    a user who cannot read, though it may be muted in a call and shares its
+    file with AP (logged)."""
+    log.error('fallback voice (milena_say): %s', text)
+    return ['milena_say'] + text.split()
+
+
+WORDS_BEING_MADE = set()
+
+
+def word_file(choice):
+    """TAK / NIE made ahead -> its file, or None (then made in the background,
+    once: never waited for while scanning)."""
+    path = os.path.join(VOICE_DIR, choice + '.wav')
+    if os.path.exists(path):
+        return path
+    with SPEECH_LOCK_WORDS:
+        if choice in WORDS_BEING_MADE:
+            return None
+        WORDS_BEING_MADE.add(choice)
+
+    def make():
+        try:
+            speech(WORDS[choice], path)
+        finally:
+            with SPEECH_LOCK_WORDS:
+                WORDS_BEING_MADE.discard(choice)
+    threading.Thread(target=make, daemon=True).start()
+    return None
 
 
 # --- the Wicero API ------------------------------------------------------------
@@ -544,12 +656,14 @@ class Call(object):
         self.join = None          # {url, token} once answered
         self.answer = None        # True / False from the page
         self.ended = False        # the page: the other person is gone / the room closed
+        self.asking = False       # the bell and the question are being said
+        self.round = 0            # questions said so far (the page then says its word again)
         self.over = False         # the server: the call ended (the caller gave up, hung up)
         self.lock = threading.Lock()
 
     def state(self):
         with self.lock:
-            answer = {'phase': self.phase, 'name': self.name, 'asked': self.asked,
+            answer = {'phase': self.phase, 'name': self.name, 'asked': self.asked, 'round': self.round,
                       'settings': self.settings, 'message': self.message}
             if self.phase == 'call' and self.join:
                 answer.update(url=self.join['url'], token=self.join['token'])
@@ -562,6 +676,10 @@ class Service(object):
         self.call = None
         self.handled = set()      # calls already rung here (a failed reject must not ring again)
         self.quiet = Quiet()
+        # One speaker: each sound stops the one before; a press or the end stops it at once
+        self.sound = None
+        self.sound_lock = threading.Lock()  # held only to swap the player
+        self.closing = False                # the service ends: no sound starts any more
         self.browser = Browser()
 
     # The page's requests (PageHandler); `key` - the page's own call
@@ -580,6 +698,51 @@ class Service(object):
         call = self._mine(key)
         if call and call.phase == 'ringing' and call.asked and call.answer is None:
             call.answer = bool(yes)
+            self._silence()  # the choice made: the word or the question stops
+
+    def page_scanned(self, key, choice):
+        """The page highlighted TAK / NIE (or says it again after a question):
+        said aloud, as AP's scanning does - never over the bell and the question."""
+        call = self._mine(key)
+        if not call or choice not in WORDS or call.phase != 'ringing' or not call.asked \
+                or call.answer is not None or call.asking:
+            return
+        path = word_file(choice)
+        if path:
+            self._sound(path, word_of=call)
+
+    def _sound(self, path, word_of=None):
+        """Play `path` (stopping what plays) -> its player. A scanned word
+        (`word_of` its call) never while the bell and the question are said."""
+        with self.sound_lock:
+            if self.closing or (word_of is not None and word_of.asking):
+                return None
+            if self.sound is not None:
+                self.sound.terminate()
+            # a file, or a command (the fallback voice) - stopped the same way
+            self.sound = Group.start(path) if isinstance(path, list) else play(path, wait=False)
+            return self.sound
+
+    def _silence(self, closing=False):
+        with self.sound_lock:
+            self.closing = self.closing or closing
+            if self.sound is not None:
+                self.sound.terminate()
+                self.sound = None
+
+    def _say_out(self, path, still=lambda: True):
+        """Play `path` to its end, or until `still()` turns False -> said whole."""
+        if not still():
+            return False
+        player = self._sound(path)
+        if player is None:
+            return False  # nothing played (closing, no player)
+        while player.poll() is None:
+            if not still():
+                self._silence()
+                return False
+            time.sleep(0.05)
+        return still() and self.sound is player  # not stopped or replaced meanwhile
 
     def page_ended(self, key):
         call = self._mine(key)
@@ -625,6 +788,7 @@ class Service(object):
                 self._talking(call)
         finally:
             call.phase = 'over'
+            self._silence()
             time.sleep(3 if call.message else 1)  # the page shows the end (or why)
             self.browser.close()
             self.quiet.stop()
@@ -663,19 +827,49 @@ class Service(object):
         else:
             log.error('accept failed: %s %s', call.id, answered)
             call.message = ACCEPT_FAILED_TEXT
-            say(ACCEPT_FAILED_TEXT)
+            self._say_text(ACCEPT_FAILED_TEXT)
+
+    def _say_text(self, text, still=lambda: True):
+        """`text` in the service's own voice; milena_say when it cannot be made
+        (the user cannot read: the message must be heard)."""
+        path = speech_file(text)
+        if path:
+            self._say_out(path, still)
+            remove(path)
+        else:
+            self._say_out(fallback_voice(text), still)
 
     def _ask(self, call):
-        while call.phase == 'ringing' and call.answer is None and clock() < call.deadline:
-            bell()
-            if call.answer is not None or call.phase != 'ringing':
-                return
-            say(call.say)
-            call.asked = True
-            waited = 0
-            while waited < REPEAT_SECONDS and call.answer is None and call.phase == 'ringing':
-                time.sleep(0.5)
-                waited += 0.5
+        def still():
+            return call.answer is None and call.phase == 'ringing'
+        made = {}
+        maker = threading.Thread(target=lambda: made.update(path=speech_file(call.say)), daemon=True)
+        maker.start()  # the question is made while the first bell rings
+        try:
+            while still() and clock() < call.deadline:
+                with self.sound_lock:
+                    call.asking = True
+                self._say_out(BELL, still)
+                if still():  # the question also without a bell (no player for it)
+                    maker.join(20)
+                    if made.get('path'):
+                        self._say_out(made['path'], still)
+                    else:
+                        self._say_out(fallback_voice(call.say), still)
+                call.asking = False
+                if not still():
+                    return
+                call.asked = True  # (no voice made: presses count all the same)
+                call.round += 1  # the page says its highlighted word again
+                waited = 0
+                while waited < REPEAT_SECONDS and still():
+                    time.sleep(0.5)
+                    waited += 0.5
+        finally:
+            call.asking = False
+            maker.join(20)
+            if made.get('path'):
+                remove(made['path'])
 
     def _page_up(self, call):
         """The page asks for its state every 0.3 s: up unless it never came or stopped."""
@@ -794,6 +988,8 @@ def handler_for(service):
                 body = {}
             if self.path == '/answer':
                 service.page_answer(key, body.get('yes'))
+            elif self.path == '/scanned':
+                service.page_scanned(key, body.get('choice'))
             elif self.path == '/ended':
                 service.page_ended(key)
             else:
@@ -834,6 +1030,7 @@ def main():
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))  # before anything starts a player
     service = Service(demo)
     service.quiet.stop()  # a flag or a mute left by a broken run
+    threading.Thread(target=lambda: [word_file(c) for c in WORDS], daemon=True).start()
     try:
         server = PageServer(('127.0.0.1', PORT), handler_for(service))
     except OSError:
@@ -844,6 +1041,7 @@ def main():
     try:
         service.forever()
     finally:
+        service._silence(closing=True)  # the fallback voice runs in its own session: stopped, none after
         service.browser.close()
         service.quiet.stop()
     return 0

@@ -57,6 +57,52 @@ def say_then(text, callback):
     t.start()
 
 
+_building = None  # build(): the boards made meanwhile
+
+
+def build(make):
+    """make() builds and shows a board over its parent; returns make()'s result.
+    When it raises, the boards it made are taken down (modal state, timers,
+    window) and None is returned: a half-built modal board with its scanning
+    running would leave AP stuck (ablelab-plany#183)."""
+    global _building
+    outer = _building
+    made = _building = []
+    try:
+        return make()
+    except Exception:
+        _log.exception('board build')
+        for frame in reversed(made):
+            _discard(frame)
+        made = []
+        return None
+    finally:
+        _building = outer
+        if outer is not None:
+            outer.extend(made)
+
+
+def _discard(frame):
+    """A board that failed while being built: stop it without going back to
+    the parent (the caller says what happened and resumes the parent)."""
+    if not frame:
+        return
+    for value in list(vars(frame).values()):
+        if isinstance(value, (wx.Timer, wx.CallLater)):
+            try:
+                value.Stop()
+            except Exception:
+                _log.exception('board discard: timer')
+    steps = [lambda: frame.MakeModal(False), frame.Destroy]
+    if hasattr(frame, '_stopVoice'):  # NarratedBoard: its recording may be playing
+        steps.insert(0, frame._stopVoice)
+    for step in steps:
+        try:
+            step()
+        except Exception:
+            _log.exception('board discard')
+
+
 def resume(frame):
     """Wznow skanowanie okna (po zatrzymaniu stopera)."""
     if frame.control != 'tracker':
@@ -93,6 +139,8 @@ class Board(wx.Frame):
         self.winWidth, self.winHeight = wx.DisplaySize()
 
         wx.Frame.__init__(self, parent, -1, self.title)
+        if _building is not None:
+            _building.append(self)
         style = self.GetWindowStyle()
         self.SetWindowStyle(style | wx.STAY_ON_TOP)
 

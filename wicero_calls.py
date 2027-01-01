@@ -185,12 +185,13 @@ class Quiet(object):
         self.muted = []
         self.smplayer = False
         self.on = threading.Event()
+        self.lock = threading.Lock()  # refresh (its thread) and stop never interleave
 
     def start(self):
         open(CALL_FLAG, 'w').close()
         self.muted = []
-        self.refresh()
         self.on.set()
+        self.refresh()
         threading.Thread(target=self._keep, daemon=True).start()
         self.smplayer = run(['pgrep', '-x', 'smplayer']) is not None and self._running('smplayer')
         if self.smplayer:
@@ -200,20 +201,24 @@ class Quiet(object):
         """Its own thread: a slow API call in the service's loop does not stop it."""
         while self.on.is_set():
             time.sleep(QUIET_SECONDS)
-            if self.on.is_set():
-                self.refresh()
+            self.refresh()
 
     def refresh(self):
         """Mute AP's streams opened since (every scanning step says a word)."""
-        for sink_input in self._ap_sink_inputs():
-            if sink_input not in self.muted and run(['pactl', 'set-sink-input-mute', sink_input, '1']) is not None:
-                self.muted.append(sink_input)
+        with self.lock:
+            if not self.on.is_set():  # the call is over: nothing muted any more
+                return
+            for sink_input in self._ap_sink_inputs():
+                if sink_input not in self.muted and \
+                        run(['pactl', 'set-sink-input-mute', sink_input, '1']) is not None:
+                    self.muted.append(sink_input)
 
     def stop(self):
-        self.on.clear()
-        for sink_input in self.muted:
-            run(['pactl', 'set-sink-input-mute', sink_input, '0'])
-        self.muted = []
+        with self.lock:
+            self.on.clear()
+            for sink_input in self.muted:
+                run(['pactl', 'set-sink-input-mute', sink_input, '0'])
+            self.muted = []
         if self.smplayer:
             run(['smplayer', '-send-action', 'play'])
             self.smplayer = False
@@ -381,6 +386,7 @@ class Call(object):
         self.join = None          # {url, token} once answered
         self.answer = None        # True / False from the page
         self.ended = False        # the page: the other person is gone / the room closed
+        self.over = False         # the server: the call ended (the caller gave up, hung up)
         self.lock = threading.Lock()
 
     def state(self):
@@ -455,6 +461,7 @@ class Service(object):
             if not self.browser.open('http://127.0.0.1:%d/#%s' % (PORT, call.key)):
                 return
             call.opened = clock()
+            threading.Thread(target=self._watch, args=(call,), daemon=True).start()
             self._ringing(call)
             if call.phase == 'call':
                 self._talking(call)
@@ -472,18 +479,15 @@ class Service(object):
         sayer = threading.Thread(target=self._ask, args=(call,))
         sayer.daemon = True
         sayer.start()
-        next_watch = clock() + WATCH_SECONDS
         while clock() < call.deadline:
             if call.answer is not None:
                 break
             if not self._page_up(call):
                 log.error('no call page: %s', call.id)
                 return
-            if clock() >= next_watch:
-                next_watch = clock() + WATCH_SECONDS
-                if self._finished(call):
-                    log.info('caller gave up: %s', call.id)
-                    return
+            if call.over:
+                log.info('caller gave up: %s', call.id)
+                return
             time.sleep(0.2)
         if call.answer is None:
             log.info('not answered: %s', call.id)
@@ -523,8 +527,6 @@ class Service(object):
 
     def _talking(self, call):
         """Until the other person ends it (or the page says they are gone)."""
-        next_alive = clock() + ALIVE_SECONDS
-        next_watch = clock() + WATCH_SECONDS
         while True:
             if call.ended:
                 self._event(call, 'end')
@@ -533,32 +535,39 @@ class Service(object):
                 log.warning('call page gone: %s', call.id)
                 self._event(call, 'end')
                 return
-            if clock() >= next_alive:
-                next_alive = clock() + ALIVE_SECONDS
-                answer = self._event(call, 'alive')
-                if answer and answer.get('status') != 'active':
-                    return
-            elif clock() >= next_watch:
-                next_watch = clock() + WATCH_SECONDS
-                if self._finished(call):
-                    return
-            time.sleep(QUIET_SECONDS)
+            if call.over:
+                return
+            time.sleep(0.2)
 
-    def _finished(self, call):
+    def _watch(self, call):
+        """Its own thread, so a slow network never holds the loops: has the
+        server ended the call? During the call also "alive" every ALIVE_SECONDS."""
         if self.demo and call.id == 'demo':
-            return False
-        try:
-            status = api('GET', 'v1/calls/' + call.id, timeout=LOOP_TIMEOUT).get('status')
-        except ApiError as e:
-            log.warning('call %s: %s', call.id, e)
-            return False
-        return status not in ('ringing', 'active')
+            return
+        next_alive = clock() + ALIVE_SECONDS
+        while call.phase != 'over':
+            time.sleep(WATCH_SECONDS)
+            if call.phase == 'call' and clock() >= next_alive:
+                next_alive = clock() + ALIVE_SECONDS
+                answer = self._event(call, 'alive', LOOP_TIMEOUT)
+                status = answer.get('status') if answer else None
+            else:
+                try:
+                    status = api('GET', 'v1/calls/' + call.id, timeout=LOOP_TIMEOUT).get('status')
+                except ApiError as e:
+                    log.warning('call %s: %s', call.id, e)
+                    status = None
+            if status is not None and status not in ('ringing', 'active'):
+                call.over = True
+                return
 
-    def _event(self, call, event):
+    def _event(self, call, event, timeout=TIMEOUT):
+        """accept / reject / end wait the full time (the server may be slow
+        to wake); "alive" - short (_watch)."""
         if self.demo and call.id == 'demo':
             return None
         try:
-            return api('POST', 'v1/calls/%s/events' % call.id, {'event': event}, timeout=LOOP_TIMEOUT)
+            return api('POST', 'v1/calls/%s/events' % call.id, {'event': event}, timeout=timeout)
         except ApiError as e:
             log.warning('%s %s: %s', event, call.id, e)
             return None

@@ -50,6 +50,22 @@ class QuietTest(unittest.TestCase):
         self.assertEqual(wc.sink_inputs_of(PACTL, wc.family('1234', tree)), ['41', '42', '43'])
 
 
+class QuietStopTest(unittest.TestCase):
+    def test_nothing_is_muted_after_the_call(self):
+        quiet = wc.Quiet()
+        muted = []
+        with mock.patch.object(wc.Quiet, '_ap_sink_inputs', return_value=['7']), \
+                mock.patch.object(wc, 'run', side_effect=lambda args, wait=True: muted.append(args[-2:]) or True), \
+                mock.patch.object(wc, 'CALL_FLAG', os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                                '.test_call_flag')), \
+                mock.patch.object(wc.Quiet, '_keep'):
+            quiet.start()
+            quiet.stop()
+            quiet.refresh()  # its thread, late: must not mute again
+        self.assertEqual(muted.count(['7', '1']), 1)
+        self.assertEqual(muted[-1], ['7', '0'])
+
+
 class BrowserTest(unittest.TestCase):
     def which(self, found):
         return lambda name: found.get(name)

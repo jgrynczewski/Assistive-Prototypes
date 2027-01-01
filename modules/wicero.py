@@ -190,6 +190,25 @@ class SendersBoard(PeopleBoard):
         PeopleBoard.__init__(self, parent, senders, SENDER_PLACES,
                              [{'key': 'ZADZWON', 'text': u'ZADZWOŃ', 'speech': u'Zadzwoń'}])
         self.shown = False
+        self.holding = False  # AP called out: presses wait until the call's page covers AP
+
+    def holdUntilCovered(self):
+        """Back here right after TAK, before the call's page opens (shown after
+        it, this STAY_ON_TOP board would cover the page - test 2027-01-01):
+        presses do nothing until the page is up or the call is over."""
+        self.holding = True
+
+        def worker():
+            wait_covered()
+            wx.CallAfter(lambda: self and setattr(self, 'holding', False))
+        t = threading.Thread(target=worker)
+        t.daemon = True
+        t.start()
+
+    def onPress(self, event):
+        if self.holding:
+            return
+        Board.onPress(self, event)
 
     def Show(self, show=True):
         # Powrot z planszy typow / filmu (onExit dziecka): liczby nowych mogly
@@ -283,7 +302,7 @@ def dial(person):
 def wait_covered():
     """In a thread, after dial(): until the call's page covers AP or the call
     is over (DIAL_COVER_SECONDS at most) - presses in between would act on
-    AP's silenced boards (owner: the button does nothing once AP calls)."""
+    AP's silenced board (owner: the button does nothing once AP calls)."""
     end = time.time() + DIAL_COVER_SECONDS
     while time.time() < end:
         try:
@@ -348,16 +367,18 @@ class ConfirmCall(Board):
                 self.calling = False
                 say_then(DIAL_FAILED_TEXT, lambda: self and self.onExit())
                 return
-            # Back to the board of people of Wicero; the call's window covers it
+            # Back to the board of people of Wicero at once, before the call's
+            # page opens over it; that board keeps the presses until then
             people = self.parent
+            senders = people and people.parent
             self.onExit()
             if people:
                 people.onExit()
+            if senders and isinstance(senders, SendersBoard):
+                senders.holdUntilCovered()
 
         def worker():
             ok = dial(person)
-            if ok:
-                wait_covered()  # presses still swallowed here (calling)
             wx.CallAfter(called, ok)
         t = threading.Thread(target=worker)
         t.daemon = True

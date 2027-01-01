@@ -134,7 +134,7 @@ class ServiceTest(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def api(self, method, endpoint, body=None):
+    def api(self, method, endpoint, body=None, timeout=None):
         if method == 'POST':
             if body['event'] == 'accept' and self.accept_fails:
                 self.events.append('accept')

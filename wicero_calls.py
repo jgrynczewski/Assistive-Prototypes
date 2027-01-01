@@ -70,15 +70,20 @@ WATCH_SECONDS = 3         # during ringing / a call: has it ended?
 QUIET_SECONDS = 1         # AP's new streams muted this often (every scanning word opens one)
 # The browser is up while its page keeps asking for its state (every 0.3 s) -
 # not by its process: a launcher may hand the page to another process and exit
-PAGE_START_SECONDS = 15   # no page by then: this call is not rung here
+PAGE_START_SECONDS = 30   # from the browser's start: no page by then - not rung here (a cold snap on an old PC)
 PAGE_GONE_SECONDS = 5     # the page stopped asking: the browser is gone
 TIMEOUT = 20
+LOOP_TIMEOUT = 5          # API calls while it rings / lasts: the loop must keep going
 
 RING_TEXT_FALLBACK = u'Ktoś dzwoni. Odebrać?'
 ACCEPT_FAILED_TEXT = u'Nie udało się odebrać.'
 ANSWER_MARGIN = 2         # the answer window closes this much before the server's
 
 log = logging.getLogger('wicero_calls')
+
+# Intervals by a clock the system time cannot move (a correction after a hard
+# power-off must not end a call)
+clock = time.monotonic
 
 
 # --- small helpers -----------------------------------------------------------
@@ -145,14 +150,14 @@ class ApiError(Exception):
     pass
 
 
-def api(method, endpoint, body=None):
+def api(method, endpoint, body=None, timeout=TIMEOUT):
     with open(TOKEN_FILE) as f:
         token = f.read().strip()
     data = json.dumps(body).encode('utf-8') if body is not None else None
     req = urllib.request.Request(BASE_URL + '/' + endpoint, data=data, method=method, headers={
         'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'})
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as response:
+        with urllib.request.urlopen(req, timeout=timeout) as response:
             return json.loads(response.read().decode('utf-8'))
     except urllib.error.HTTPError as e:
         try:
@@ -179,14 +184,24 @@ class Quiet(object):
     def __init__(self):
         self.muted = []
         self.smplayer = False
+        self.on = threading.Event()
 
     def start(self):
         open(CALL_FLAG, 'w').close()
         self.muted = []
         self.refresh()
+        self.on.set()
+        threading.Thread(target=self._keep, daemon=True).start()
         self.smplayer = run(['pgrep', '-x', 'smplayer']) is not None and self._running('smplayer')
         if self.smplayer:
             run(['smplayer', '-send-action', 'pause'])
+
+    def _keep(self):
+        """Its own thread: a slow API call in the service's loop does not stop it."""
+        while self.on.is_set():
+            time.sleep(QUIET_SECONDS)
+            if self.on.is_set():
+                self.refresh()
 
     def refresh(self):
         """Mute AP's streams opened since (every scanning step says a word)."""
@@ -195,6 +210,7 @@ class Quiet(object):
                 self.muted.append(sink_input)
 
     def stop(self):
+        self.on.clear()
         for sink_input in self.muted:
             run(['pactl', 'set-sink-input-mute', sink_input, '0'])
         self.muted = []
@@ -328,6 +344,10 @@ class Browser(object):
                 return
             time.sleep(0.1)
         run(['pkill', '-9', '-f', 'ap-rozmowa-'])
+        for _ in range(20):
+            if not self._left():
+                return
+            time.sleep(0.1)
 
     @staticmethod
     def _left():
@@ -348,12 +368,12 @@ class Call(object):
         self.name = found.get('callerName') or u''
         self.say = found.get('say') or RING_TEXT_FALLBACK
         # A press in the last seconds would come after the server's end of ringing
-        self.deadline = time.time() + int(found.get('secondsLeft', 60)) - ANSWER_MARGIN
+        self.deadline = clock() + int(found.get('secondsLeft', 60)) - ANSWER_MARGIN
         # Only the page opened for this call may ask and answer (another page in
         # a browser on this computer reaches 127.0.0.1 too)
         self.key = binascii.hexlify(os.urandom(16)).decode('ascii')
         self.message = u''        # shown by the page (a failed answer)
-        self.opened = time.time()
+        self.opened = clock()
         self.asked_at = None      # the page's last question (the browser is up)
         self.settings = settings
         self.phase = 'ringing'
@@ -389,7 +409,7 @@ class Service(object):
         call = self._mine(key)
         if not call:
             return {'phase': 'over'}
-        call.asked_at = time.time()
+        call.asked_at = clock()
         return call.state()
 
     def page_answer(self, key, yes):
@@ -428,12 +448,13 @@ class Service(object):
 
     def ring(self, found):
         call = Call(found, page_settings(read_parameters()))
-        log.info('rings: %s (%s s)', call.id, int(call.deadline - time.time()))
+        log.info('rings: %s (%s s)', call.id, int(call.deadline - clock()))
         self.call = call
         self.quiet.start()
         try:
             if not self.browser.open('http://127.0.0.1:%d/#%s' % (PORT, call.key)):
                 return
+            call.opened = clock()
             self._ringing(call)
             if call.phase == 'call':
                 self._talking(call)
@@ -451,19 +472,15 @@ class Service(object):
         sayer = threading.Thread(target=self._ask, args=(call,))
         sayer.daemon = True
         sayer.start()
-        next_watch = time.time() + WATCH_SECONDS
-        next_quiet = time.time() + QUIET_SECONDS
-        while time.time() < call.deadline:
+        next_watch = clock() + WATCH_SECONDS
+        while clock() < call.deadline:
             if call.answer is not None:
                 break
             if not self._page_up(call):
                 log.error('no call page: %s', call.id)
                 return
-            if time.time() >= next_quiet:
-                next_quiet = time.time() + QUIET_SECONDS
-                self.quiet.refresh()
-            if time.time() >= next_watch:
-                next_watch = time.time() + WATCH_SECONDS
+            if clock() >= next_watch:
+                next_watch = clock() + WATCH_SECONDS
                 if self._finished(call):
                     log.info('caller gave up: %s', call.id)
                     return
@@ -487,7 +504,7 @@ class Service(object):
             say(ACCEPT_FAILED_TEXT)
 
     def _ask(self, call):
-        while call.phase == 'ringing' and call.answer is None and time.time() < call.deadline:
+        while call.phase == 'ringing' and call.answer is None and clock() < call.deadline:
             bell()
             if call.answer is not None or call.phase != 'ringing':
                 return
@@ -501,13 +518,13 @@ class Service(object):
     def _page_up(self, call):
         """The page asks for its state every 0.3 s: up unless it never came or stopped."""
         if call.asked_at is None:
-            return time.time() - call.opened < PAGE_START_SECONDS
-        return time.time() - call.asked_at < PAGE_GONE_SECONDS
+            return clock() - call.opened < PAGE_START_SECONDS
+        return clock() - call.asked_at < PAGE_GONE_SECONDS
 
     def _talking(self, call):
         """Until the other person ends it (or the page says they are gone)."""
-        next_alive = time.time() + ALIVE_SECONDS
-        next_watch = time.time() + WATCH_SECONDS
+        next_alive = clock() + ALIVE_SECONDS
+        next_watch = clock() + WATCH_SECONDS
         while True:
             if call.ended:
                 self._event(call, 'end')
@@ -516,23 +533,22 @@ class Service(object):
                 log.warning('call page gone: %s', call.id)
                 self._event(call, 'end')
                 return
-            if time.time() >= next_alive:
-                next_alive = time.time() + ALIVE_SECONDS
+            if clock() >= next_alive:
+                next_alive = clock() + ALIVE_SECONDS
                 answer = self._event(call, 'alive')
                 if answer and answer.get('status') != 'active':
                     return
-            elif time.time() >= next_watch:
-                next_watch = time.time() + WATCH_SECONDS
+            elif clock() >= next_watch:
+                next_watch = clock() + WATCH_SECONDS
                 if self._finished(call):
                     return
-            self.quiet.refresh()
             time.sleep(QUIET_SECONDS)
 
     def _finished(self, call):
         if self.demo and call.id == 'demo':
             return False
         try:
-            status = api('GET', 'v1/calls/' + call.id).get('status')
+            status = api('GET', 'v1/calls/' + call.id, timeout=LOOP_TIMEOUT).get('status')
         except ApiError as e:
             log.warning('call %s: %s', call.id, e)
             return False
@@ -542,7 +558,7 @@ class Service(object):
         if self.demo and call.id == 'demo':
             return None
         try:
-            return api('POST', 'v1/calls/%s/events' % call.id, {'event': event})
+            return api('POST', 'v1/calls/%s/events' % call.id, {'event': event}, timeout=LOOP_TIMEOUT)
         except ApiError as e:
             log.warning('%s %s: %s', event, call.id, e)
             return None

@@ -748,18 +748,10 @@ class KompanBoard(gra.NarratedBoard):
             gra.run_in_thread(kompan_client.mailbox_later, lambda result: None, lambda e: None)
             self.showSkills()
         elif key == 'WIADOMOSCI':
-            # The mode asked from the server at the press: the numbers on this
-            # screen may be old (fetched while a board was open, or not yet)
-            known = self.mailWaiting
-
-            def start():
-                try:
-                    waiting = kompan_client.health().get('poczta_czeka', 0)
-                except Exception as e:  # only the mode was wanted: what was known
-                    _log.error('kompan: health for WIADOMOŚCI: %s', e)
-                    waiting = known
-                return kompan_client.mailbox_start('nowe' if waiting else 'lista')
-            self._confirm(key, lambda: self.request(start))
+            # Pressed in the moment right after a board, before the numbers came:
+            # the mode from what was known (accepted - the same mail, another start)
+            mode = 'nowe' if self.mailWaiting else 'lista'
+            self._confirm(key, lambda: self.request(lambda: kompan_client.mailbox_start(mode)))
         elif key == 'WROC' and self.inMailbox and not self.mailCanGoBack:
             # The server has no way back: the skills screen (home); its mailbox
             # stays as it is, the next WIADOMOŚCI starts it anew. The server not

@@ -485,7 +485,8 @@ class ServiceTest(unittest.TestCase):
                 raise Stop()
             return answers.pop()
         with mock.patch.object(self.service, '_who_rings', side_effect=who), \
-                mock.patch.object(self.service, 'ring') as ring, \
+                mock.patch.object(self.service, 'ring',  # ring() marks the call rung
+                                  side_effect=lambda found: self.service.handled.add(found['callId'])) as ring, \
                 mock.patch.object(wc, 'POLL_SECONDS', 0):
             with self.assertRaises(Stop):
                 self.service.forever()
@@ -521,6 +522,151 @@ class ServiceTest(unittest.TestCase):
 
 
 time_sleep = time.sleep  # the real one (the service's is sped up in the tests)
+
+
+class DialTest(ServiceTest):
+    """Calling out (stage 4): POST /dial from AP, the API and the page faked."""
+
+    def setUp(self):
+        ServiceTest.setUp(self)
+        self.start_error = None
+        self.started = {'callId': 'out1', 'status': 'ringing', 'ringSeconds': 30,
+                        'url': 'wss://lk', 'token': 'tok'}
+        self.said = []
+        p = mock.patch.object(wc, 'speech_file', side_effect=lambda text: self.said.append(text) or 'text.wav')
+        p.start()
+        self.addCleanup(p.stop)
+
+    def api(self, method, endpoint, body=None, timeout=None):
+        if method == 'POST' and endpoint.startswith('v1/conversations/'):
+            self.events.append('start ' + endpoint.split('/')[2])
+            if self.start_error:
+                raise self.start_error
+            return dict(self.started)
+        if method == 'POST':
+            self.events.append(body['event'])
+            if body['event'] == 'cancel' and getattr(self, 'answered_at_cancel', False):
+                self.status = 'active'  # answered just before: the cancel changes nothing
+            elif body['event'] in ('cancel', 'end'):
+                self.status = 'missed' if self.status == 'ringing' else 'ended'
+            return {'status': self.status}
+        return {'status': self.status}
+
+    def dial(self, page=True):
+        self.assertTrue(self.service.dial('conv1', u'Mama'))
+        if page:
+            def ask():
+                while self.service.call is not None or not self.events:
+                    call = self.service.call
+                    if call:
+                        self.service.page_state(call.key)
+                    time_sleep(0.02)
+            threading.Thread(target=ask, daemon=True).start()
+
+    def over(self):
+        self.wait_for(lambda: self.service.call is None and self.events)
+
+    def test_answered_the_same_page_shows_the_call(self):
+        self.dial()
+        self.wait_for(lambda: self.service.call is not None and self.service.call.phase == 'dialing')
+        key = self.service.call.key
+        self.assertEqual(self.service.page_state(key)['name'], u'Mama')
+        self.status = 'active'  # the other person answered
+        self.wait_for(lambda: self.service.page_state(key).get('phase') == 'call')
+        state = self.service.page_state(key)
+        self.assertEqual((state['url'], state['token']), ('wss://lk', 'tok'))
+        self.assertIn(wc.RINGBACK, self.played)  # the line tone while it rang
+        self.assertEqual(self.said[0], u'Dzwonię: Mama.')
+        self.status = 'ended'  # the other person hung up
+        self.over()
+        self.assertEqual(self.events, ['start conv1'])
+        self.assertEqual(self.service.quiet.log, ['start', 'stop'])
+
+    def test_no_answer_cancels_and_says_so(self):
+        with mock.patch.object(wc, 'RING_OUT', 0.3):
+            self.dial()
+            self.over()
+        self.assertEqual(self.events, ['start conv1', 'cancel'])
+        self.assertEqual(self.said[-1], u'Mama nie odbiera.')
+        self.assertEqual(self.service.browser.closed, 1)
+
+    def test_answered_in_the_last_seconds_is_not_hung_up(self):
+        self.answered_at_cancel = True
+        with mock.patch.object(wc, 'RING_OUT', 0.3), mock.patch.object(wc, 'WATCH_SECONDS', 10):
+            self.dial()
+            self.wait_for(lambda: self.service.call is not None and self.service.call.phase == 'call')
+        self.assertNotIn(u'Mama nie odbiera.', self.said)
+        self.service.page_ended(self.service.call.key)
+        self.over()
+        self.assertEqual(self.events, ['start conv1', 'cancel', 'end'])
+
+    def test_ap_learns_when_the_page_covers_it(self):
+        self.assertEqual(self.service.dialing(), 'over')
+        self.dial(page=False)
+        self.wait_for(lambda: self.service.call is not None and self.service.call.id == 'out1')
+        self.assertEqual(self.service.dialing(), 'waiting')
+        self.service.page_state(self.service.call.key)
+        self.assertEqual(self.service.dialing(), 'shown')
+        self.status = 'rejected'
+        self.over()
+        self.assertEqual(self.service.dialing(), 'over')
+
+    def test_rejected(self):
+        self.dial()
+        self.wait_for(lambda: self.service.call is not None and self.service.call.phase == 'dialing')
+        self.status = 'rejected'
+        self.over()
+        self.assertEqual(self.events, ['start conv1'])
+        self.assertEqual(self.said[-1], u'Mama nie może teraz rozmawiać.')
+
+    def test_the_servers_words_when_it_refuses(self):
+        self.start_error = wc.ApiError('HTTP 409', 409, u'Ta osoba teraz rozmawia. Spróbuj później.')
+        self.dial(page=False)
+        self.over()
+        self.assertEqual(self.said, [u'Ta osoba teraz rozmawia. Spróbuj później.'])
+        self.assertEqual(self.service.browser.opened, [])
+        self.assertEqual(self.service.quiet.log, ['start', 'stop'])
+
+    def test_no_network(self):
+        self.start_error = wc.ApiError('URLError')
+        self.dial(page=False)
+        self.over()
+        self.assertEqual(self.said, [wc.DIAL_FAILED_TEXT])
+
+    def test_one_call_at_a_time(self):
+        self.dial()
+        self.wait_for(lambda: self.service.call is not None)
+        self.assertFalse(self.service.dial('conv2', u'Tata'))
+        self.service.ring(dict(FOUND))  # somebody rings meanwhile: not rung over it
+        self.assertEqual(self.service.call.name, u'Mama')
+        self.assertNotIn('c1', self.service.handled)  # ... but rung at a later look
+        self.status = 'rejected'
+        self.over()
+
+    def test_dial_only_from_a_program_not_a_page(self):
+        server = wc.PageServer(('127.0.0.1', 0), wc.handler_for(self.service))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        url = 'http://127.0.0.1:%d/dial' % server.server_address[1]
+        body = json.dumps({'conversationId': 'conv1', 'name': 'Mama'}).encode('utf-8')
+
+        def post(headers):
+            req = urllib.request.Request(url, data=body, method='POST', headers=dict({'Host': wc.HOST}, **headers))
+            try:
+                return urllib.request.urlopen(req).status
+            except urllib.error.HTTPError as e:
+                return e.code
+
+        self.assertEqual(post({'Origin': 'http://' + wc.HOST}), 403)
+        with mock.patch.object(self.service, 'dial', return_value=True) as dial:
+            self.assertEqual(post({}), 200)
+        dial.assert_called_once_with('conv1', 'Mama')
+
+
+# DialTest takes ServiceTest's fakes and helpers, not its tests of ringing in
+for _name in dir(ServiceTest):
+    if _name.startswith('test_') and _name not in DialTest.__dict__:
+        setattr(DialTest, _name, None)
 
 
 class PageServerTest(unittest.TestCase):

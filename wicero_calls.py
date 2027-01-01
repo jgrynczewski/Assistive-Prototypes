@@ -20,6 +20,13 @@ PISAK or a game:
 - NIE or no answer: the browser closes (the caller sees "nie może teraz
   rozmawiać" / "nie odbiera"; a missed call is announced once by AP).
 
+Calling out (stage 4, owner's decisions 2027-01-01): AP's ZADZWOŃ, a person
+and TAK send POST /dial here. AP falls silent the same way, the browser shows
+"Dzwonię: X", the service says it and plays the line tone (the apps' own)
+until the other person answers - then the same video page - or RING_OUT
+seconds pass: "X nie odbiera." (the call cancelled: a missed call for them).
+The button does nothing from the moment AP calls.
+
 The page (call_page/) is served here, on 127.0.0.1 - a secure place for the
 camera, no login in the browser: it only gets the LiveKit address and token.
 
@@ -55,6 +62,7 @@ PAGE_DIR = os.path.join(AP_DIR, 'call_page')
 TOKEN_FILE = os.path.join(AP_DIR, '.wicero_token')
 LOG_FILE = os.path.join(AP_DIR, 'wicero_calls.log')
 BELL = os.path.join(AP_DIR, 'sounds', 'dzwonek.wav')
+RINGBACK = os.path.join(AP_DIR, 'sounds', 'sygnal.wav')  # the line tone (wicero app's sygnal.wav)
 # 5 s of raw silence for forget(): a player left behind by anything ends by itself
 SILENCE = os.path.join(os.path.expanduser('~'), '.ap', 'ap_wicero_cisza.raw')
 SILENCE_BYTES = 8000 * 2 * 5  # 8 kHz, 16 bit, mono
@@ -85,6 +93,12 @@ LOOP_TIMEOUT = 5          # API calls while it rings / lasts: the loop must keep
 
 RING_TEXT_FALLBACK = u'Ktoś dzwoni. Odebrać?'
 ACCEPT_FAILED_TEXT = u'Nie udało się odebrać.'
+# Calling out: names in the nominative only (no gendered or inflected forms)
+DIAL_TEXT = u'Dzwonię: {}.'
+NO_ANSWER_TEXT = u'{} nie odbiera.'
+REJECTED_TEXT = u'{} nie może teraz rozmawiać.'
+DIAL_FAILED_TEXT = u'Nie udało się zadzwonić.'
+RING_OUT = 30             # the server's ring for a phone (functions/calls.py RING_SECONDS)
 ANSWER_MARGIN = 2         # the answer window closes this much before the server's
 
 log = logging.getLogger('wicero_calls')
@@ -266,7 +280,10 @@ def word_file(choice):
 # --- the Wicero API ------------------------------------------------------------
 
 class ApiError(Exception):
-    pass
+    def __init__(self, message, code=None, text=u''):
+        Exception.__init__(self, message)
+        self.code = code   # HTTP status, None - no answer
+        self.text = text   # the server's own words for the user ("Ta osoba teraz rozmawia...")
 
 
 def api(method, endpoint, body=None, timeout=TIMEOUT):
@@ -286,7 +303,7 @@ def api(method, endpoint, body=None, timeout=TIMEOUT):
             error = json.loads(e.read().decode('utf-8')).get('error', '')
         except Exception:
             error = ''
-        raise ApiError('HTTP %d %s' % (e.code, error))
+        raise ApiError('HTTP %d %s' % (e.code, error), e.code, error)
     except Exception as e:
         raise ApiError(repr(e))
 
@@ -664,6 +681,7 @@ class Call(object):
         self.asking = False       # the bell and the question are being said
         self.round = 0            # questions said so far (the page then says its word again)
         self.over = False         # the server: the call ended (the caller gave up, hung up)
+        self.status = None        # the server's last status seen (_watch)
         self.lock = threading.Lock()
 
     def state(self):
@@ -686,6 +704,7 @@ class Service(object):
         self.sound_lock = threading.Lock()  # held only to swap the player
         self.closing = False                # the service ends: no sound starts any more
         self.browser = Browser()
+        self.taking = threading.Lock()  # one call at a time: ringing in or calling out
 
     # The page's requests (PageHandler); `key` - the page's own call
     def _mine(self, key):
@@ -749,6 +768,32 @@ class Service(object):
             time.sleep(0.05)
         return still() and self.sound is player  # not stopped or replaced meanwhile
 
+    def _take(self, call):
+        """`call` becomes the one call of the service -> False: another goes on."""
+        with self.taking:
+            if self.call is not None:
+                return False
+            self.call = call
+            return True
+
+    def dial(self, conversation_id, name):
+        """AP's ZADZWOŃ (POST /dial) -> False: a call rings or goes on already."""
+        call = Call({'callId': None, 'callerName': name, 'secondsLeft': RING_OUT},
+                    page_settings(read_parameters()))
+        call.phase = 'dialing'
+        if not self._take(call):
+            return False
+        threading.Thread(target=self._dial, args=(call, conversation_id), daemon=True).start()
+        return True
+
+    def dialing(self):
+        """AP's question after /dial: 'waiting' - the page not up yet (AP keeps
+        its presses), 'shown' - the page covers AP, 'over' - no call any more."""
+        call = self.call
+        if call is None or call.phase == 'over':
+            return 'over'
+        return 'waiting' if call.asked_at is None else 'shown'
+
     def page_ended(self, key):
         call = self._mine(key)
         if call:
@@ -758,11 +803,13 @@ class Service(object):
     def forever(self):
         demo = self.demo
         while True:
+            if self.call is not None:  # calling out: a call ringing in waits for the next look
+                time.sleep(POLL_SECONDS)
+                continue
             try:
                 found = self._who_rings(demo)
                 demo = False
                 if found and found['callId'] not in self.handled:
-                    self.handled.add(found['callId'])  # rung here once, whatever happens
                     self.ring(found)
             except Exception:
                 log.exception('loop')
@@ -780,25 +827,98 @@ class Service(object):
 
     def ring(self, found):
         call = Call(found, page_settings(read_parameters()))
+        if not self._take(call):  # AP is calling out just now: the next look rings it
+            log.info('rings while calling out: %s', call.id)
+            return
+        self.handled.add(call.id)  # rung here once, whatever happens
         log.info('rings: %s (%s s)', call.id, int(call.deadline - clock()))
-        self.call = call
         self.quiet.start()
         try:
-            if not self.browser.open('http://127.0.0.1:%d/#%s' % (PORT, call.key)):
+            if not self._open(call):
                 return
-            call.opened = clock()
-            threading.Thread(target=self._watch, args=(call,), daemon=True).start()
             self._ringing(call)
             if call.phase == 'call':
                 self._talking(call)
         finally:
-            call.phase = 'over'
-            self._silence()
-            time.sleep(3 if call.message else 1)  # the page shows the end (or why)
-            self.browser.close()
-            self.quiet.stop()
-            self.call = None
-            log.info('over: %s', call.id)
+            self._finish(call)
+
+    def _open(self, call):
+        """The browser on top with the call's page, and its watcher -> False: no browser."""
+        if not self.browser.open('http://127.0.0.1:%d/#%s' % (PORT, call.key)):
+            return False
+        call.opened = clock()
+        threading.Thread(target=self._watch, args=(call,), daemon=True).start()
+        return True
+
+    def _finish(self, call):
+        call.phase = 'over'
+        self._silence()
+        time.sleep(3 if call.message else 1)  # the page shows the end (or why)
+        self.browser.close()
+        self.quiet.stop()
+        self.call = None
+        log.info('over: %s', call.id)
+
+    def _dial(self, call, conversation_id):
+        """Calling out, its own thread: the call started on the server, the
+        page, "Dzwonię: X" and the line tone until an answer or RING_OUT."""
+        log.info('dials: %s', conversation_id)
+        self.quiet.start()
+        try:
+            try:
+                started = api('POST', 'v1/conversations/%s/calls' % conversation_id, {})
+            except ApiError as e:
+                log.warning('dial %s: %s', conversation_id, e)
+                # The server's own words when it has them (busy, the monthly limit)
+                self._say_text(e.text if e.code in (400, 409, 429) and e.text else DIAL_FAILED_TEXT)
+                return
+            call.id = started.get('callId')
+            call.deadline = clock() + min(int(started.get('ringSeconds') or RING_OUT), RING_OUT)
+            with call.lock:
+                call.join = {'url': started.get('url'), 'token': started.get('token')}
+                call.status = started.get('status')
+            if not self._open(call):
+                self._event(call, 'cancel')
+                return
+            self._calling(call)
+            if call.phase == 'call':
+                self._talking(call)
+        finally:
+            self._finish(call)
+
+    def _calling(self, call):
+        """Until the other person answers (the call), says no, or RING_OUT passes."""
+        def waiting():
+            return call.phase == 'dialing' and call.status == 'ringing' and not call.over \
+                and clock() < call.deadline and self._page_up(call)
+        self._say_text(DIAL_TEXT.format(call.name), waiting)
+        while waiting():
+            self._say_out(RINGBACK, waiting)
+            time.sleep(0.05)
+        if call.status == 'active' and call.join.get('token'):
+            with call.lock:
+                call.phase = 'call'
+            return
+        if not self._page_up(call):
+            log.error('no call page: %s', call.id)
+            self._event(call, 'cancel')
+            return
+        if call.status == 'rejected':
+            text = REJECTED_TEXT.format(call.name)
+        else:
+            if not call.over:
+                # Rang out here: a missed call for them - unless they answered in
+                # the last seconds (the watcher looks every few seconds)
+                answer = self._event(call, 'cancel')
+                if answer and answer.get('status') == 'active' and call.join.get('token'):
+                    with call.lock:
+                        call.status = 'active'
+                        call.phase = 'call'
+                    return
+            text = NO_ANSWER_TEXT.format(call.name)
+        log.info('not answered: %s (%s)', call.id, call.status)
+        call.message = text
+        self._say_text(text)
 
     def _ringing(self, call):
         """The bell and the question every REPEAT_SECONDS until an answer, the
@@ -923,6 +1043,8 @@ class Service(object):
             except ApiError as e:
                 log.warning('call %s: %s', call.id, e)
                 status = None
+        if status is not None:
+            call.status = status
         if status is not None and status not in ('ringing', 'active'):
             call.over = True
             return True
@@ -976,6 +1098,10 @@ def handler_for(service):
             if self.path == '/state':
                 state = service.page_state(self.headers.get('X-Call-Key'))
                 return self._send(200, json.dumps(state).encode('utf-8'))
+            if self.path == '/dialing':  # AP only (a program: no Origin)
+                if self.headers.get('Origin') is not None:
+                    return self._send(403, b'{}')
+                return self._send(200, json.dumps({'state': service.dialing()}).encode('utf-8'))
             if self.path in FILES:
                 name, kind = FILES[self.path]
                 with open(os.path.join(PAGE_DIR, name), 'rb') as f:
@@ -997,6 +1123,12 @@ def handler_for(service):
                 service.page_scanned(key, body.get('choice'))
             elif self.path == '/ended':
                 service.page_ended(key)
+            elif self.path == '/dial':
+                # AP only (a program, no page: pages always send an Origin)
+                if self.headers.get('Origin') is not None or not body.get('conversationId'):
+                    return self._send(403, b'{}')
+                ok = service.dial(body['conversationId'], body.get('name') or u'')
+                return self._send(200 if ok else 409, json.dumps({'ok': ok}).encode('utf-8'))
             else:
                 return self._send(404, b'{}')
             self._send(200, b'{}')

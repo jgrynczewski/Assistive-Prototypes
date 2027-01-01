@@ -735,7 +735,9 @@ class Service(object):
         if not still():
             return False
         player = self._sound(path)
-        while player is not None and player.poll() is None:
+        if player is None:
+            return False  # nothing played (closing, no player)
+        while player.poll() is None:
             if not still():
                 self._silence()
                 return False
@@ -847,7 +849,8 @@ class Service(object):
             while still() and clock() < call.deadline:
                 with self.sound_lock:
                     call.asking = True
-                if self._say_out(BELL, still):
+                self._say_out(BELL, still)
+                if still():  # the question also without a bell (no player for it)
                     maker.join(20)
                     if made.get('path'):
                         self._say_out(made['path'], still)

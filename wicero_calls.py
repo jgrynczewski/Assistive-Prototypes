@@ -32,6 +32,7 @@ Test without the API: python3 wicero_calls.py --demo (rings as "Test" once).
 
 from __future__ import print_function
 
+import binascii
 import json
 import logging
 import logging.handlers
@@ -61,6 +62,7 @@ LOCK_FILE = '/tmp/ap_wicero_calls.lock'   # one service per computer
 AP_LOCK = '/tmp/ap_wicero_notifier.lock'   # AP writes its PID there
 
 PORT = 8765
+HOST = '127.0.0.1:%d' % PORT
 POLL_SECONDS = 5          # owner 2027-01-01: every 5 s (one read in the API)
 REPEAT_SECONDS = 15       # the bell and the question again
 ALIVE_SECONDS = 30        # as the apps (functions/calls.py ALIVE_SECONDS)
@@ -68,6 +70,8 @@ WATCH_SECONDS = 3         # during ringing / a call: has it ended?
 TIMEOUT = 20
 
 RING_TEXT_FALLBACK = u'Ktoś dzwoni. Odebrać?'
+ACCEPT_FAILED_TEXT = u'Nie udało się odebrać.'
+ANSWER_MARGIN = 2         # the answer window closes this much before the server's
 
 log = logging.getLogger('wicero_calls')
 
@@ -160,8 +164,10 @@ def api(method, endpoint, body=None):
 class Quiet(object):
     """AP falls silent for the call and comes back after it.
     - CALL_FLAG: AP's announcer holds its texts;
-    - AP's own sounds (scanning voice, a YouTube film in the background) muted
-      in PulseAudio - AP keeps scanning underneath, silently; its window is
+    - AP's own sounds (scanning voice, milena_say started by AP, a YouTube
+      film in the background) muted in PulseAudio - the streams of AP and of
+      every program it started, checked again while it rings and lasts
+      (refresh); AP keeps scanning underneath, silently; its window is
       covered, so presses go to the call page;
     - smplayer (films, music, audiobooks, radio): paused, then played again."""
 
@@ -172,12 +178,16 @@ class Quiet(object):
     def start(self):
         open(CALL_FLAG, 'w').close()
         self.muted = []
-        for sink_input in self._ap_sink_inputs():
-            if run(['pactl', 'set-sink-input-mute', sink_input, '1']) is not None:
-                self.muted.append(sink_input)
+        self.refresh()
         self.smplayer = run(['pgrep', '-x', 'smplayer']) is not None and self._running('smplayer')
         if self.smplayer:
             run(['smplayer', '-send-action', 'pause'])
+
+    def refresh(self):
+        """Mute AP's streams opened since (every scanning step says a word)."""
+        for sink_input in self._ap_sink_inputs():
+            if sink_input not in self.muted and run(['pactl', 'set-sink-input-mute', sink_input, '1']) is not None:
+                self.muted.append(sink_input)
 
     def stop(self):
         for sink_input in self.muted:
@@ -200,25 +210,54 @@ class Quiet(object):
 
     @staticmethod
     def _ap_sink_inputs():
-        """PulseAudio streams of the AP process (its PID from AP_LOCK)."""
+        """PulseAudio streams of AP (its PID from AP_LOCK) and of its children."""
         try:
             with open(AP_LOCK) as f:
                 pid = f.read().strip()
-            out = subprocess.check_output(['pactl', 'list', 'sink-inputs'], stderr=subprocess.DEVNULL)
+            # English headers whatever the system language
+            out = subprocess.check_output(['pactl', 'list', 'sink-inputs'], stderr=subprocess.DEVNULL,
+                                          env=dict(os.environ, LC_ALL='C'))
         except (IOError, OSError, subprocess.CalledProcessError):
             return []
-        return sink_inputs_of(out.decode('utf-8', 'replace'), pid)
+        return sink_inputs_of(out.decode('utf-8', 'replace'), family(pid, parents()))
 
 
-def sink_inputs_of(pactl_output, pid):
-    """Numbers of the sink inputs of process `pid` in `pactl list sink-inputs`."""
+def parents():
+    """{pid: parent pid} of the running processes (/proc)."""
+    found = {}
+    for name in os.listdir('/proc'):
+        if name.isdigit():
+            try:
+                with open('/proc/%s/stat' % name) as f:
+                    # "pid (name) state ppid ..." - the name may hold spaces
+                    found[name] = f.read().rsplit(')', 1)[1].split()[1]
+            except (IOError, IndexError):
+                pass
+    return found
+
+
+def family(pid, parent_of):
+    """`pid` and all processes started by it, directly or not."""
+    result, grew = {pid}, True
+    while grew:
+        grew = False
+        for child, parent in parent_of.items():
+            if parent in result and child not in result:
+                result.add(child)
+                grew = True
+    return result
+
+
+def sink_inputs_of(pactl_output, pids):
+    """Numbers of the sink inputs of processes `pids` in `pactl list sink-inputs`."""
     found, current = [], None
     for line in pactl_output.splitlines():
         line = line.strip()
         if line.startswith('Sink Input #'):
             current = line[len('Sink Input #'):]
-        elif current and line.replace(' ', '') == 'application.process.id="%s"' % pid:
-            found.append(current)
+        elif current and line.replace(' ', '').startswith('application.process.id="'):
+            if line.replace(' ', '')[len('application.process.id="'):-1] in pids:
+                found.append(current)
     return found
 
 
@@ -287,7 +326,12 @@ class Call(object):
         self.id = found['callId']
         self.name = found.get('callerName') or u''
         self.say = found.get('say') or RING_TEXT_FALLBACK
-        self.deadline = time.time() + int(found.get('secondsLeft', 60))
+        # A press in the last seconds would come after the server's end of ringing
+        self.deadline = time.time() + int(found.get('secondsLeft', 60)) - ANSWER_MARGIN
+        # Only the page opened for this call may ask and answer (another page in
+        # a browser on this computer reaches 127.0.0.1 too)
+        self.key = binascii.hexlify(os.urandom(16)).decode('ascii')
+        self.message = u''        # shown by the page (a failed answer)
         self.settings = settings
         self.phase = 'ringing'
         self.asked = False        # presses count only after the first question
@@ -299,7 +343,7 @@ class Call(object):
     def state(self):
         with self.lock:
             answer = {'phase': self.phase, 'name': self.name, 'asked': self.asked,
-                      'settings': self.settings}
+                      'settings': self.settings, 'message': self.message}
             if self.phase == 'call' and self.join:
                 answer.update(url=self.join['url'], token=self.join['token'])
             return answer
@@ -309,21 +353,26 @@ class Service(object):
     def __init__(self, demo=False):
         self.demo = demo
         self.call = None
+        self.handled = set()      # calls already rung here (a failed reject must not ring again)
         self.quiet = Quiet()
         self.browser = Browser()
 
-    # The page's requests (PageHandler)
-    def page_state(self):
+    # The page's requests (PageHandler); `key` - the page's own call
+    def _mine(self, key):
         call = self.call
+        return call if call and key and key == call.key else None
+
+    def page_state(self, key):
+        call = self._mine(key)
         return call.state() if call else {'phase': 'over'}
 
-    def page_answer(self, yes):
-        call = self.call
+    def page_answer(self, key, yes):
+        call = self._mine(key)
         if call and call.phase == 'ringing' and call.asked and call.answer is None:
             call.answer = bool(yes)
 
-    def page_ended(self):
-        call = self.call
+    def page_ended(self, key):
+        call = self._mine(key)
         if call:
             call.ended = True
 
@@ -334,7 +383,8 @@ class Service(object):
             try:
                 found = self._who_rings(demo)
                 demo = False
-                if found:
+                if found and found['callId'] not in self.handled:
+                    self.handled.add(found['callId'])
                     self.ring(found)
             except Exception:
                 log.exception('loop')
@@ -356,14 +406,14 @@ class Service(object):
         self.call = call
         self.quiet.start()
         try:
-            if not self.browser.open('http://127.0.0.1:%d/' % PORT):
+            if not self.browser.open('http://127.0.0.1:%d/#%s' % (PORT, call.key)):
                 return
             self._ringing(call)
             if call.phase == 'call':
                 self._talking(call)
         finally:
             call.phase = 'over'
-            time.sleep(1)  # the page shows the end
+            time.sleep(3 if call.message else 1)  # the page shows the end (or why)
             self.browser.close()
             self.quiet.stop()
             self.call = None
@@ -379,6 +429,10 @@ class Service(object):
         while time.time() < call.deadline:
             if call.answer is not None:
                 break
+            if self.browser.process and self.browser.process.poll() is not None:
+                log.error('browser closed while ringing: %s', call.id)
+                return
+            self.quiet.refresh()
             if time.time() >= next_watch:
                 next_watch = time.time() + WATCH_SECONDS
                 if self._finished(call):
@@ -398,6 +452,10 @@ class Service(object):
                 call.phase = 'call'
         elif self.demo and call.id == 'demo':
             call.phase = 'call'  # no real room: the page shows "Łączę..."
+        else:
+            log.error('accept failed: %s %s', call.id, answered)
+            call.message = ACCEPT_FAILED_TEXT
+            say(ACCEPT_FAILED_TEXT)
 
     def _ask(self, call):
         while call.phase == 'ringing' and call.answer is None and time.time() < call.deadline:
@@ -429,6 +487,7 @@ class Service(object):
                 log.warning('browser closed during the call: %s', call.id)
                 self._event(call, 'end')
                 return
+            self.quiet.refresh()
             time.sleep(WATCH_SECONDS)
 
     def _finished(self, call):
@@ -475,9 +534,18 @@ def handler_for(service):
             self.end_headers()
             self.wfile.write(body)
 
+        def _ours(self):
+            """Asked by name of this address (no other site by a DNS trick) and
+            not by another site's page (no cross-site Origin)."""
+            origin = self.headers.get('Origin')
+            return self.headers.get('Host') == HOST and origin in (None, 'http://' + HOST)
+
         def do_GET(self):
+            if not self._ours():
+                return self._send(403, b'{}')
             if self.path == '/state':
-                return self._send(200, json.dumps(service.page_state()).encode('utf-8'))
+                state = service.page_state(self.headers.get('X-Call-Key'))
+                return self._send(200, json.dumps(state).encode('utf-8'))
             if self.path in FILES:
                 name, kind = FILES[self.path]
                 with open(os.path.join(PAGE_DIR, name), 'rb') as f:
@@ -485,15 +553,18 @@ def handler_for(service):
             self._send(404, b'{}')
 
         def do_POST(self):
+            if not self._ours():
+                return self._send(403, b'{}')
+            key = self.headers.get('X-Call-Key')
             length = int(self.headers.get('Content-Length') or 0)
             try:
                 body = json.loads(self.rfile.read(length).decode('utf-8') or '{}')
             except ValueError:
                 body = {}
             if self.path == '/answer':
-                service.page_answer(body.get('yes'))
+                service.page_answer(key, body.get('yes'))
             elif self.path == '/ended':
-                service.page_ended()
+                service.page_ended(key)
             else:
                 return self._send(404, b'{}')
             self._send(200, b'{}')

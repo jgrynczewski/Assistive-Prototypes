@@ -7,6 +7,7 @@ import os
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.request
 from unittest import mock
 
@@ -40,9 +41,13 @@ Sink Input #43
 
 
 class QuietTest(unittest.TestCase):
-    def test_only_the_streams_of_ap(self):
-        self.assertEqual(wc.sink_inputs_of(PACTL, '1234'), ['41', '43'])
-        self.assertEqual(wc.sink_inputs_of(PACTL, '5'), [])
+    def test_only_the_streams_of_ap_and_its_children(self):
+        self.assertEqual(wc.sink_inputs_of(PACTL, {'1234'}), ['41', '43'])
+        self.assertEqual(wc.sink_inputs_of(PACTL, {'5'}), [])
+        # AP 1234 -> sh 2000 -> milena_say 999; the service 50 is not AP's
+        tree = {'2000': '1234', '999': '2000', '50': '1', '1234': '1'}
+        self.assertEqual(wc.family('1234', tree), {'1234', '2000', '999'})
+        self.assertEqual(wc.sink_inputs_of(PACTL, wc.family('1234', tree)), ['41', '42', '43'])
 
 
 class BrowserTest(unittest.TestCase):
@@ -99,6 +104,9 @@ class FakeQuiet(object):
     def start(self):
         self.log.append('start')
 
+    def refresh(self):
+        pass
+
     def stop(self):
         self.log.append('stop')
 
@@ -112,6 +120,7 @@ class ServiceTest(unittest.TestCase):
         self.service = wc.Service()
         self.service.browser = FakeBrowser()
         self.service.quiet = FakeQuiet()
+        self.accept_fails = False
         patches = [
             mock.patch.object(wc, 'api', side_effect=self.api),
             mock.patch.object(wc, 'bell'),
@@ -127,8 +136,13 @@ class ServiceTest(unittest.TestCase):
 
     def api(self, method, endpoint, body=None):
         if method == 'POST':
+            if body['event'] == 'accept' and self.accept_fails:
+                self.events.append('accept')
+                raise wc.ApiError('HTTP 409')
             self.events.append(body['event'])
             if body['event'] == 'accept':
+                if self.accept_fails:
+                    raise wc.ApiError('HTTP 409')
                 self.status = 'active'
                 return {'status': 'active', 'url': 'wss://lk', 'token': 'tok'}
             if body['event'] in ('reject', 'end'):
@@ -154,24 +168,29 @@ class ServiceTest(unittest.TestCase):
         t = self.ring_in_background()
         self.wait_for(lambda: self.service.call is not None)
         call = self.service.call
-        self.service.page_answer(True) if not call.asked else None
+        self.service.page_answer(call.key, True) if not call.asked else None
         self.wait_for(lambda: call.asked)
         self.assertIsNone(call.answer)  # the early press was ignored
-        self.assertEqual(self.service.page_state()['name'], 'Ala')
-        self.assertNotIn('token', self.service.page_state())  # no token before answering
-        self.service.page_answer(False)
+        self.assertEqual(self.service.page_state(call.key)['name'], 'Ala')
+        self.assertNotIn('token', self.service.page_state(call.key))  # no token before answering
+        self.assertTrue(self.service.browser.opened[0].endswith('/#' + call.key))
+        self.service.page_answer('other page', True)  # not this call's page: nothing
+        self.assertEqual(self.service.page_state(None), {'phase': 'over'})
+        self.assertIsNone(call.answer)
+        self.service.page_answer(call.key, False)
         t.join(3)
         self.assertEqual(self.events, ['reject'])
         self.assertEqual(self.service.quiet.log, ['start', 'stop'])
         self.assertEqual(self.service.browser.closed, 1)
-        self.assertEqual(self.service.page_state(), {'phase': 'over'})
+        self.assertEqual(self.service.page_state(call.key), {'phase': 'over'})
 
     def test_yes_gives_the_page_the_room_and_the_other_person_ends_it(self):
         t = self.ring_in_background()
         self.wait_for(lambda: self.service.call is not None and self.service.call.asked)
-        self.service.page_answer(True)
-        self.wait_for(lambda: self.service.page_state().get('phase') == 'call')
-        state = self.service.page_state()
+        key = self.service.call.key
+        self.service.page_answer(key, True)
+        self.wait_for(lambda: self.service.page_state(key).get('phase') == 'call')
+        state = self.service.page_state(key)
         self.assertEqual((state['url'], state['token'], state['settings']['timeGap']), ('wss://lk', 'tok', 1000))
         self.status = 'ended'  # the other person hung up
         t.join(3)
@@ -182,9 +201,10 @@ class ServiceTest(unittest.TestCase):
     def test_the_page_says_the_other_person_is_gone(self):
         t = self.ring_in_background()
         self.wait_for(lambda: self.service.call is not None and self.service.call.asked)
-        self.service.page_answer(True)
-        self.wait_for(lambda: self.service.page_state().get('phase') == 'call')
-        self.service.page_ended()
+        key = self.service.call.key
+        self.service.page_answer(key, True)
+        self.wait_for(lambda: self.service.page_state(key).get('phase') == 'call')
+        self.service.page_ended(key)
         t.join(3)
         self.assertEqual(self.events, ['accept', 'end'])
 
@@ -197,8 +217,42 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(self.events, [])
         self.assertEqual(self.service.browser.closed, 1)
 
+    def test_a_failed_accept_is_said(self):
+        self.accept_fails = True
+        t = self.ring_in_background()
+        self.wait_for(lambda: self.service.call is not None and self.service.call.asked)
+        call = self.service.call
+        self.service.page_answer(call.key, True)
+        self.wait_for(lambda: call.message == wc.ACCEPT_FAILED_TEXT)
+        t.join(3)
+        wc.say.assert_any_call(wc.ACCEPT_FAILED_TEXT)
+        self.assertEqual(self.service.quiet.log, ['start', 'stop'])
+
+    def test_a_browser_gone_while_ringing_ends_it(self):
+        self.service.browser.process = mock.Mock(poll=lambda: 1)
+        t = self.ring_in_background()
+        t.join(3)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(self.service.quiet.log, ['start', 'stop'])
+
+    def test_a_call_rings_here_once(self):
+        class Stop(BaseException):  # the loop catches every Exception
+            pass
+        answers = [FOUND, FOUND]
+
+        def who(demo):
+            if not answers:
+                raise Stop()
+            return answers.pop()
+        with mock.patch.object(self.service, '_who_rings', side_effect=who), \
+                mock.patch.object(self.service, 'ring') as ring, \
+                mock.patch.object(wc, 'POLL_SECONDS', 0):
+            with self.assertRaises(Stop):
+                self.service.forever()
+        self.assertEqual(ring.call_count, 1)  # e.g. a reject that did not reach the server
+
     def test_no_answer_in_time(self):
-        t = self.ring_in_background(dict(FOUND, secondsLeft=0))
+        t = self.ring_in_background(dict(FOUND, secondsLeft=wc.ANSWER_MARGIN))
         t.join(3)
         self.assertEqual(self.events, [])
         self.assertEqual(self.service.quiet.log, ['start', 'stop'])
@@ -214,18 +268,32 @@ class PageServerTest(unittest.TestCase):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.shutdown)
         base = 'http://127.0.0.1:%d' % server.server_address[1]
-        page = urllib.request.urlopen(base + '/').read().decode('utf-8')
-        self.assertIn('call.js', page)
+        host = {'Host': wc.HOST}  # the test server has another port; the page asks by this name
+        get = lambda path, headers=host: urllib.request.urlopen(urllib.request.Request(base + path, headers=headers))
+        self.assertIn('call.js', get('/').read().decode('utf-8'))
         for name in ('/call.js', '/livekit-client.umd.js'):
-            self.assertGreater(len(urllib.request.urlopen(base + name).read()), 1000)
-        self.assertEqual(json.loads(urllib.request.urlopen(base + '/state').read()), {'phase': 'over'})
+            self.assertGreater(len(get(name).read()), 1000)
+        self.assertEqual(json.loads(get('/state').read()), {'phase': 'over'})
         service.call = wc.Call(dict(FOUND), wc.page_settings({}))
         service.call.asked = True
-        req = urllib.request.Request(base + '/answer', data=b'{"yes": true}', method='POST')
-        urllib.request.urlopen(req).read()
+        self.assertEqual(json.loads(get('/state', dict(host, **{'X-Call-Key': service.call.key})).read())['name'],
+                         'Ala')
+
+        def answer(headers):
+            req = urllib.request.Request(base + '/answer', data=b'{"yes": true}', method='POST', headers=headers)
+            try:
+                return urllib.request.urlopen(req).status
+            except urllib.error.HTTPError as e:
+                return e.code
+
+        self.assertEqual(answer(dict(host, Origin='https://evil.example', **{'X-Call-Key': service.call.key})), 403)
+        self.assertEqual(answer({'Host': 'evil.example:8765', 'X-Call-Key': service.call.key}), 403)
+        self.assertEqual(answer(host), 200)  # no key: accepted as a request, but nothing happens
+        self.assertIsNone(service.call.answer)
+        self.assertEqual(answer(dict(host, **{'X-Call-Key': service.call.key})), 200)
         self.assertTrue(service.call.answer)
         with self.assertRaises(urllib.error.HTTPError):
-            urllib.request.urlopen(base + '/../wicero_calls.py')
+            get('/../wicero_calls.py')
 
 
 if __name__ == '__main__':

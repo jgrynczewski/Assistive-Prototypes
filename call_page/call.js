@@ -18,9 +18,12 @@
   var room = null;
   var goneTimer = null;
   var reported = false;
+  // The service's key of this call (in the address after #): without it the
+  // service answers nobody - no other page may answer for the user
+  var KEY = location.hash.slice(1);
 
   function post(path, body) {
-    return fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    return fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Call-Key': KEY },
                          body: JSON.stringify(body || {}) }).catch(function () {});
   }
 
@@ -120,30 +123,40 @@
       .on(LK.RoomEvent.ParticipantDisconnected, otherGone)
       .on(LK.RoomEvent.Disconnected, function () { ended('Połączenie zostało przerwane.'); });
     var camera = !state.settings || state.settings.camera !== false;
+    // Only a failed connection ends the call; a missing or busy camera or
+    // microphone does not - the call goes on without it
+    var device = function (what) {
+      return function (error) { console.error(what, error); return null; };
+    };
     room.connect(state.url, state.token)
-      .then(function () { return room.localParticipant.setMicrophoneEnabled(true); })
-      .then(function () { return room.localParticipant.setCameraEnabled(camera); })
       .then(function () {
-        if (camera) {
-          var pub = room.localParticipant.getTrackPublication(LK.Track.Source.Camera);
-          if (pub && pub.track) {
-            pub.track.attach(el('local'));
-            el('local').style.display = 'block';
-          }
-        }
-        // The other person joins when both are in; nobody in 30 s - the end
-        if (room.remoteParticipants.size === 0) otherGone(); else otherHere();
-      })
-      .catch(function (error) {
+        return room.localParticipant.setMicrophoneEnabled(true).catch(device('microphone'))
+          .then(function () {
+            return camera ? room.localParticipant.setCameraEnabled(true).catch(device('camera')) : null;
+          })
+          .then(function () { afterJoin(LK, camera); });
+      }, function (error) {
         console.error(error);
         ended('Nie udało się połączyć.');
       });
   }
 
+  function afterJoin(LK, camera) {
+    if (camera) {
+      var pub = room.localParticipant.getTrackPublication(LK.Track.Source.Camera);
+      if (pub && pub.track) {
+        pub.track.attach(el('local'));
+        el('local').style.display = 'block';
+      }
+    }
+    // The other person joins when both are in; nobody in 30 s - the end
+    if (room.remoteParticipants.size === 0) otherGone(); else otherHere();
+  }
+
   // --- the service's state ---------------------------------------------------
 
   function tick() {
-    fetch('/state', { cache: 'no-store' })
+    fetch('/state', { cache: 'no-store', headers: { 'X-Call-Key': KEY } })
       .then(function (r) { return r.json(); })
       .then(function (next) {
         var was = state.phase;
@@ -151,6 +164,7 @@
         if (next.phase === 'ringing') {
           if (was !== 'ringing' || !el('question').textContent) showRing();
           if (next.asked && !chosen) startScanning();
+          if (next.message) el('question').textContent = next.message;
         } else if (next.phase === 'call') {
           if (!room && next.url && next.token) connect();
           else if (!room) { showCall(); status('Łączę…'); }

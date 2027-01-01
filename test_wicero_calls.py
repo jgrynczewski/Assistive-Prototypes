@@ -246,7 +246,9 @@ class BrowserTest(unittest.TestCase):
         cmd = wc.browser_command('u', self.which({'firefox': '/usr/bin/firefox'}), home=home)
         self.assertEqual(cmd[:2], ['/usr/bin/firefox', '--kiosk'])
         with open(os.path.join(home, '.ap', 'ap-rozmowa-firefox', 'user.js')) as f:
-            self.assertIn('media.navigator.permission.disabled", true', f.read())
+            prefs = f.read()
+        self.assertIn('media.navigator.permission.disabled", true', prefs)
+        self.assertIn('toolkit.startup.max_resumed_crashes", -1', prefs)  # no Troubleshoot Mode question
 
     def test_no_browser(self):
         self.assertIsNone(wc.browser_command('u', self.which({})))

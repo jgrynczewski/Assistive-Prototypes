@@ -185,6 +185,8 @@ class KompanBoard(gra.NarratedBoard):
         self.notes = []          # CO O MNIE WIESZ: wpisy z serwera
         self.noteIndex = 0
         self.seq = 0             # rosnie przy kazdym zapytaniu - stare odpowiedzi pomijane
+        self.numbersSeq = 0      # grows with every fetch of the numbers: an older answer is dropped
+        self.numbersLoading = False  # back from a board: the numbers are still on their way
         self.polling = False
         self.pollErrors = 0
         self.thinkingSince = None  # time.time() when "Myślę..." was shown; None - the AI is not thinking
@@ -455,10 +457,14 @@ class KompanBoard(gra.NarratedBoard):
             return
         self.showSkills()
         mailButton = self.mailButton
+        self.numbersSeq += 1
+        seq = self.numbersSeq
+        self.numbersLoading = True
 
         def on_success(health):
-            if not self:
-                return
+            if not self or seq != self.numbersSeq:
+                return  # a newer fetch (WRÓĆ from WIADOMOŚCI, ...) knows better
+            self.numbersLoading = False
             self.latest = health.get('ostatnia')
             self.mailButton = health.get('poczta_przycisk')
             self.mailWaiting = health.get('poczta_czeka', 0)
@@ -467,7 +473,11 @@ class KompanBoard(gra.NarratedBoard):
                     _label(self.mailButton) != _label(mailButton):
                 self.showSkills()
 
-        gra.run_in_thread(load_numbers, on_success, lambda e: None)  # unknown: what was known stays
+        def on_error(e):
+            if self and seq == self.numbersSeq:
+                self.numbersLoading = False  # unknown: what was known stays
+
+        gra.run_in_thread(load_numbers, on_success, on_error)
 
     def showEntry(self, segments=None, header=True):
         """Ekran wejscia. segments - tekst zamiast "Kompan" (np. po przejrzeniu
@@ -506,6 +516,11 @@ class KompanBoard(gra.NarratedBoard):
         the screen they were opened from (home): skills or entry.
         stayOnError - back from the board of poems or games: when the server does
         not answer, the skills screen with what is known (no network was needed there)."""
+        # This fetch holds the screen (busy) until it ends: nothing newer starts
+        # meanwhile; an older one from _backFromBoard is dropped by the count
+        self.numbersSeq += 1
+        self.numbersLoading = False
+
         def on_success(health):
             self.busy = False
             if self:
@@ -741,8 +756,17 @@ class KompanBoard(gra.NarratedBoard):
             gra.run_in_thread(kompan_client.mailbox_later, lambda result: None, lambda e: None)
             self.showSkills()
         elif key == 'WIADOMOSCI':
-            mode = 'nowe' if self.mailWaiting else 'lista'
-            self._confirm(key, lambda: self.request(lambda: kompan_client.mailbox_start(mode)))
+            if self.numbersLoading:
+                # Back from a board, the numbers not here yet: the mode asked now
+                def start():
+                    waiting = kompan_client.health().get('poczta_czeka', 0)
+                    return kompan_client.mailbox_start('nowe' if waiting else 'lista')
+            else:
+                mode = 'nowe' if self.mailWaiting else 'lista'
+
+                def start():
+                    return kompan_client.mailbox_start(mode)
+            self._confirm(key, lambda: self.request(start))
         elif key == 'WROC' and self.inMailbox and not self.mailCanGoBack:
             # The server has no way back: the skills screen (home); its mailbox
             # stays as it is, the next WIADOMOŚCI starts it anew. The server not

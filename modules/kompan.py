@@ -39,9 +39,10 @@ import os, sys, logging, time
 import wx
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import gra_client
 import kompan_client
 from modules import board, gra
-from modules.board import say, resume
+from modules.board import build, say, resume
 
 _log = logging.getLogger('gra')
 
@@ -98,13 +99,23 @@ def open_kompan(parent, begin=None, back_on_end=False):
                 item['path'] = kompan_client.audio_file(item.get('audio'))
         return health
 
+    def make(health):
+        kompan_board = KompanBoard(parent, health, begin, back_on_end)
+        kompan_board.Show(True)
+        return kompan_board
+
     def on_success(health):
+        global ACTIVE
         if not health.get('ai'):
             # Brak klucza API w .env.kompan na tym komputerze (ap-gra, docs/kompan.md)
             say(u'Kompan nie jest jeszcze włączony.')
             resume(parent)
             return
-        KompanBoard(parent, health, begin, back_on_end).Show(True)
+        active = ACTIVE
+        if build(lambda: make(health)) is None:  # failed while being built - taken down
+            ACTIVE = active
+            on_error(gra_client.GraError('server', 'board'))
+            return
         parent.Hide()
 
     def on_error(e):
@@ -112,6 +123,21 @@ def open_kompan(parent, begin=None, back_on_end=False):
         resume(parent)
 
     gra.run_in_thread(load, on_success, on_error)
+
+
+def load_numbers():
+    """W watku: health z nagraniami przycisku WIADOMOŚCI i ostatniej rozmowy."""
+    health = kompan_client.health()
+    for key in ('ostatnia', 'poczta_przycisk'):
+        item = health.get(key)
+        if item:
+            item['path'] = kompan_client.audio_file(item.get('audio'))
+    return health
+
+
+def _label(item):
+    """The text of a button from the server (None - no button)."""
+    return item and (item.get('text') or item.get('etykieta'))
 
 
 def prepare(view):
@@ -392,8 +418,17 @@ class KompanBoard(gra.NarratedBoard):
         self.opening = self.busy = True
         opener(self, failed=self._openFailed)
 
-    def _openFailed(self):
-        self.opening = self.busy = False
+    def _openFailed(self, text):
+        """The board of poems or games could not be loaded or built: say why,
+        then the skills screen read again, scanning from the start."""
+        self.opening = False
+        board.say_then(text, self._afterOpenFailed)   # busy: presses wait until then
+
+    def _afterOpenFailed(self):
+        if not self:
+            return
+        self.busy = False
+        self.showSkills()
 
     def Hide(self):
         # wx's Hide does not go through the Show below
@@ -408,11 +443,31 @@ class KompanBoard(gra.NarratedBoard):
             ACTIVE = self.wasActive
         result = gra.NarratedBoard.Show(self, show)
         if show and self.away:
-            # Back from the board of poems or games: after its onExit (which restarts scanning here)
+            # Back from the board of poems or games: after its onExit (which restarts
+            # scanning here) the skills screen at once, the numbers fetched meanwhile
             self.away = False
             ACTIVE = True
-            wx.CallAfter(lambda: self and self.refresh(stayOnError=True))
+            wx.CallAfter(self._backFromBoard)
         return result
+
+    def _backFromBoard(self):
+        if not self:
+            return
+        self.showSkills()
+        mailButton = self.mailButton
+
+        def on_success(health):
+            if not self:
+                return
+            self.latest = health.get('ostatnia')
+            self.mailButton = health.get('poczta_przycisk')
+            self.mailWaiting = health.get('poczta_czeka', 0)
+            # Still on the untouched skills screen and WIADOMOŚCI changed: shown again
+            if self.screen == SKILLS and self.IsShown() and not (self.busy or self.away) and \
+                    _label(self.mailButton) != _label(mailButton):
+                self.showSkills()
+
+        gra.run_in_thread(load_numbers, on_success, lambda e: None)  # unknown: what was known stays
 
     def showEntry(self, segments=None, header=True):
         """Ekran wejscia. segments - tekst zamiast "Kompan" (np. po przejrzeniu
@@ -451,14 +506,6 @@ class KompanBoard(gra.NarratedBoard):
         the screen they were opened from (home): skills or entry.
         stayOnError - back from the board of poems or games: when the server does
         not answer, the skills screen with what is known (no network was needed there)."""
-        def load():
-            health = kompan_client.health()
-            for key in ('ostatnia', 'poczta_przycisk'):
-                item = health.get(key)
-                if item:
-                    item['path'] = kompan_client.audio_file(item.get('audio'))
-            return health
-
         def on_success(health):
             self.busy = False
             if self:
@@ -477,7 +524,7 @@ class KompanBoard(gra.NarratedBoard):
 
         self.busy = True
         self.stopReading()
-        gra.run_in_thread(load, on_success, on_error)
+        gra.run_in_thread(load_numbers, on_success, on_error)
 
     def showNote(self, index, before=None):
         """CO O MNIE WIESZ: wpis numer index (od 0); po ostatnim - ekran wejscia.

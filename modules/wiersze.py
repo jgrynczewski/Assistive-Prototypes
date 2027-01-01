@@ -26,6 +26,7 @@ import os, sys, logging, threading, time
 import wx
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import gra_client
 import kompan_client
 import notices
 import poems
@@ -202,19 +203,27 @@ def withdraw(work_id):
 
 def open_wiersze(parent, failed=None):
     """The tile on the NOWE board. parent.stoper is stopped by the caller.
-    failed() - called when the board could not be loaded (parent stays)."""
+    failed(text) - instead of saying text and resuming the parent, when the
+    board could not be loaded or built (parent stays)."""
 
-    def on_success(result):
-        health, items = result
+    def make(health, items):
         poems_board = PoemsBoard(parent, health, items)
         poems_board.Show(True)
+        return poems_board
+
+    def on_success(result):
+        poems_board = board.build(lambda: make(*result))
+        if poems_board is None:  # failed while being built - taken down
+            on_error(gra_client.GraError('server', 'board'))
+            return
         parent.Hide()
         poems_board.fetchWorks()
 
     def on_error(e):
-        say(kompan.error_text(e))
         if failed:
-            failed()
+            failed(kompan.error_text(e))
+            return
+        say(kompan.error_text(e))
         resume(parent)
 
     gra.run_in_thread(load, on_success, on_error)

@@ -74,5 +74,9 @@
  {"id": "2026-12-30-wicero-strony-osob",
   "data": "2026-12-30",
   "tekst": "Na planszy z filmami od bliskich widać teraz wszystkie osoby, nawet gdy jest ich dużo. Przycisk Inne osoby pokazuje kolejne imiona.",
-  "wymaga": "wicero"}
+  "wymaga": "wicero"},
+ {"id": "2027-01-01-kompan-powrot-z-wierszy",
+  "data": "2027-01-01",
+  "tekst": "Po powrocie z wierszy albo gier Kompan od razu pyta „Co robimy?”. Można wybrać, co dalej, bez czekania w ciszy.",
+  "wymaga": "kompan"}
 ]

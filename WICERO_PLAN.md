@@ -275,6 +275,17 @@ Decyzja wymaga posłuchania jak Piper czyta każdy wariant z prawdziwym tekstem.
 
 - [x] **R9 - tytuł i komentarz:** film z komentarzem → "Tytuł. Komentarz: treść." - obie części wyraźnie rozdzielone; film bez komentarza → sam tytuł. Serwer: `firebase deploy --only functions`; AP bez zmian.
 
+## Rozmowy wideo - AP odbiera (2027-01-01, ablelab-plany #80 etap 3)
+
+Osobna usługa `wicero_calls.py` (Python 3), uruchamiana przez `ablelab/uruchom_ap.sh`, gdy jest `.wicero_token`; jedna na komputer. Działa niezależnie od AP, także gdy AP czeka na PISAK albo grę (decyzje właściciela w #80).
+
+- Co 5 s pyta API `GET /v1/calls/ringing`. Ktoś dzwoni: AP cichnie (dźwięki procesu AP wyciszone w PulseAudio, zwiastun czeka - plik `/tmp/ap_wicero_call`), smplayer pauzuje, przeglądarka na cały ekran: dzwonek, „Dzwoni X. Odebrać?”, TAK / NIE skanowane od TAK, każde podświetlone słowo czytane na głos (#229; szybkość i kolory z `parameters`). Dzwonek mówi własnymi plikami i pod własną nazwą w PulseAudio (`ap-wicero-dzwonek`), więc wyciszanie AP go nie dotyka, naciśnięcia liczą się po pytaniu; pytanie co 15 s, do 60 s.
+- TAK: usługa odbiera (klucz urządzenia), strona pokazuje obraz; „alive” co 30 s; rozłącza tylko rozmówca, przycisk nic nie robi. Po rozmowie przeglądarka się zamyka, wszystko jest jak było.
+- NIE albo brak odpowiedzi: przeglądarka się zamyka. Nieodebrane AP mówi raz („Nieodebrane połączenie: X.”) w zwykłych zapowiedziach, także po starcie.
+- Kamera: `callCamera=on` w `parameters` (zmiana w `parameters.local`).
+- Strona: `call_page/` (podawana przez usługę na `127.0.0.1:8790`), log: `wicero_calls.log`, podgląd bez API: `python3 wicero_calls.py --demo`.
+- Znane ograniczenie: okno na wierzchu PISAKa i gier do sprawdzenia na komputerze; rozwiązania dla przypadków, gdzie to nie działa - #225.
+
 ## Do zrobienia później
 - **Nowy model Wicero (repo `wicero`, ADR-0011 "Równoważni użytkownicy", 2026-10-19):** jedno konto dla każdego interfejsu, AP jako "urządzenie" konta (token z aplikacji Wicero), wspólne API `api` zamiast `contact_*`. Etap 1 zrobiony 2026-10-31: `wicero_client.py` na nowym API, ADR-0001 zaktualizowany. W etapie 2 wysyłanie z AP ("Prześlij" w odtwarzaczu).
 - **Z tyłu głowy:** jeśli Wicero się przyjmie, część AP korzystająca z Wicero (`ap.py` i moduły) zostanie prawdopodobnie przepisana na nową bibliotekę, łatwą do zainstalowania na różnych systemach. Dlatego w obecnym AP nie inwestujemy w nic poza cienkim klientem API - logika zostaje w Wicero (ADR-0011, Notatki).

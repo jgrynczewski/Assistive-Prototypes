@@ -61,7 +61,8 @@ CALL_FLAG = '/tmp/ap_wicero_call'
 LOCK_FILE = '/tmp/ap_wicero_calls.lock'   # one service per computer
 AP_LOCK = '/tmp/ap_wicero_notifier.lock'   # AP writes its PID there
 
-PORT = 8765
+# Not 8765-8768: the IoT hub (8765) and ap-gra's servers (docker) listen there on the AP computer
+PORT = 8790
 HOST = '127.0.0.1:%d' % PORT
 POLL_SECONDS = 5          # owner 2027-01-01: every 5 s (one read in the API)
 REPEAT_SECONDS = 15       # the bell and the question again
@@ -678,7 +679,11 @@ def main():
         return 0  # already running
     Quiet().stop()  # a flag or a mute left by a broken run
     service = Service(demo)
-    server = PageServer(('127.0.0.1', PORT), handler_for(service))
+    try:
+        server = PageServer(('127.0.0.1', PORT), handler_for(service))
+    except OSError:
+        log.exception('port %d taken - no calls on this computer', PORT)
+        return 1
     threading.Thread(target=server.serve_forever, daemon=True).start()
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
     log.info('start (port %d%s)', PORT, ', demo' if demo else '')

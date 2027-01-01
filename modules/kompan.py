@@ -186,7 +186,6 @@ class KompanBoard(gra.NarratedBoard):
         self.noteIndex = 0
         self.seq = 0             # rosnie przy kazdym zapytaniu - stare odpowiedzi pomijane
         self.numbersSeq = 0      # grows with every fetch of the numbers: an older answer is dropped
-        self.numbersLoading = False  # back from a board: the numbers are still on their way
         self.polling = False
         self.pollErrors = 0
         self.thinkingSince = None  # time.time() when "Myślę..." was shown; None - the AI is not thinking
@@ -459,12 +458,10 @@ class KompanBoard(gra.NarratedBoard):
         mailButton = self.mailButton
         self.numbersSeq += 1
         seq = self.numbersSeq
-        self.numbersLoading = True
 
         def on_success(health):
             if not self or seq != self.numbersSeq:
                 return  # a newer fetch (WRÓĆ from WIADOMOŚCI, ...) knows better
-            self.numbersLoading = False
             self.latest = health.get('ostatnia')
             self.mailButton = health.get('poczta_przycisk')
             self.mailWaiting = health.get('poczta_czeka', 0)
@@ -473,11 +470,7 @@ class KompanBoard(gra.NarratedBoard):
                     _label(self.mailButton) != _label(mailButton):
                 self.showSkills()
 
-        def on_error(e):
-            if self and seq == self.numbersSeq:
-                self.numbersLoading = False  # unknown: what was known stays
-
-        gra.run_in_thread(load_numbers, on_success, on_error)
+        gra.run_in_thread(load_numbers, on_success, lambda e: None)  # unknown: what was known stays
 
     def showEntry(self, segments=None, header=True):
         """Ekran wejscia. segments - tekst zamiast "Kompan" (np. po przejrzeniu
@@ -517,15 +510,12 @@ class KompanBoard(gra.NarratedBoard):
         stayOnError - back from the board of poems or games: when the server does
         not answer, the skills screen with what is known (no network was needed there)."""
         # This fetch holds the screen (busy) until it ends: nothing newer starts
-        # meanwhile; an older one from _backFromBoard is dropped by the count.
-        # Until it succeeds the numbers are not known (WIADOMOŚCI asks itself)
+        # meanwhile; an older one from _backFromBoard is dropped by the count
         self.numbersSeq += 1
-        self.numbersLoading = True
 
         def on_success(health):
             self.busy = False
             if self:
-                self.numbersLoading = False
                 self.latest = health.get('ostatnia')
                 self.mailButton = health.get('poczta_przycisk')
                 self.mailWaiting = health.get('poczta_czeka', 0)
@@ -758,23 +748,17 @@ class KompanBoard(gra.NarratedBoard):
             gra.run_in_thread(kompan_client.mailbox_later, lambda result: None, lambda e: None)
             self.showSkills()
         elif key == 'WIADOMOSCI':
-            if self.numbersLoading:
-                # The numbers not known (still coming, or their fetch failed): the
-                # mode asked now; an older fetch landing later is dropped
-                self.numbersSeq += 1
-                known = self.mailWaiting
+            # The mode asked from the server at the press: the numbers on this
+            # screen may be old (fetched while a board was open, or not yet)
+            known = self.mailWaiting
 
-                def start():
-                    try:
-                        waiting = kompan_client.health().get('poczta_czeka', 0)
-                    except Exception:  # only the mode was wanted: what was known
-                        waiting = known
-                    return kompan_client.mailbox_start('nowe' if waiting else 'lista')
-            else:
-                mode = 'nowe' if self.mailWaiting else 'lista'
-
-                def start():
-                    return kompan_client.mailbox_start(mode)
+            def start():
+                try:
+                    waiting = kompan_client.health().get('poczta_czeka', 0)
+                except Exception as e:  # only the mode was wanted: what was known
+                    _log.error('kompan: health for WIADOMOŚCI: %s', e)
+                    waiting = known
+                return kompan_client.mailbox_start('nowe' if waiting else 'lista')
             self._confirm(key, lambda: self.request(start))
         elif key == 'WROC' and self.inMailbox and not self.mailCanGoBack:
             # The server has no way back: the skills screen (home); its mailbox

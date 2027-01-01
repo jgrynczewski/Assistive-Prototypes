@@ -53,6 +53,7 @@ PAGE_DIR = os.path.join(AP_DIR, 'call_page')
 TOKEN_FILE = os.path.join(AP_DIR, '.wicero_token')
 LOG_FILE = os.path.join(AP_DIR, 'wicero_calls.log')
 BELL = os.path.join(AP_DIR, 'sounds', 'dzwonek.wav')
+SILENCE = '/dev/zero'  # raw silence for forget() (paplay stops it)
 BASE_URL = 'https://europe-central2-wicero-d9a70.cloudfunctions.net/api'
 
 # AP reads it (modules/wicero.py, Notifier): a call rings or goes on - the
@@ -60,6 +61,8 @@ BASE_URL = 'https://europe-central2-wicero-d9a70.cloudfunctions.net/api'
 CALL_FLAG = '/tmp/ap_wicero_call'
 LOCK_FILE = '/tmp/ap_wicero_calls.lock'   # one service per computer
 AP_LOCK = '/tmp/ap_wicero_notifier.lock'   # AP writes its PID there
+# PulseAudio's names of the muted programs (kept over a crash / power-off)
+MUTED_FILE = os.path.join(os.path.expanduser('~'), '.ap', 'ap_wicero_muted.json')
 
 # Not 8765-8768: the IoT hub (8765) and ap-gra's servers (docker) listen there on the AP computer
 PORT = 8790
@@ -183,10 +186,15 @@ class Quiet(object):
       every program it started, checked again while it rings and lasts
       (refresh); AP keeps scanning underneath, silently; its window is
       covered, so presses go to the call page;
-    - smplayer (films, music, audiobooks, radio): paused, then played again."""
+    - smplayer (films, music, audiobooks, radio): paused, then played again.
+    PulseAudio remembers a mute for the program's name (module-stream-restore),
+    not for one stream: a program whose sound ended during the call would start
+    muted for good (PISAK's symbols, 2027-01-01). So every name muted is kept
+    (MUTED_FILE) and "forgotten" after the call (forget)."""
 
     def __init__(self):
         self.muted = []
+        self.names = set()  # PulseAudio's names (module-stream-restore.id) muted
         self.smplayer = False
         self.on = threading.Event()
         self.lock = threading.Lock()  # refresh (its thread) and stop never interleave
@@ -212,9 +220,13 @@ class Quiet(object):
         with self.lock:
             if not self.on.is_set():  # the call is over: nothing muted any more
                 return
-            for sink_input in self._ap_sink_inputs():
-                if sink_input not in self.muted and \
-                        run(['pactl', 'set-sink-input-mute', sink_input, '1']) is not None:
+            for sink_input, name in self._ap_sink_inputs().items():
+                if sink_input in self.muted:
+                    continue
+                if name and name not in self.names:
+                    self.names.add(name)
+                    save_muted(self.names)  # first kept, then muted
+                if run(['pactl', 'set-sink-input-mute', sink_input, '1']) is not None:
                     self.muted.append(sink_input)
 
     def stop(self):
@@ -223,6 +235,10 @@ class Quiet(object):
             for sink_input in self.muted:
                 run(['pactl', 'set-sink-input-mute', sink_input, '0'])
             self.muted = []
+            for name in self.names | load_muted():  # also those of a broken run
+                forget(name)
+            self.names = set()
+            save_muted(self.names)
         if self.smplayer:
             run(['smplayer', '-send-action', 'play'])
             self.smplayer = False
@@ -240,16 +256,97 @@ class Quiet(object):
 
     @staticmethod
     def _ap_sink_inputs():
-        """PulseAudio streams of AP (its PID from AP_LOCK) and of its children."""
+        """{sink input: its PulseAudio name} of AP (its PID from AP_LOCK) and of its children."""
         try:
             with open(AP_LOCK) as f:
                 pid = f.read().strip()
-            # English headers whatever the system language
-            out = subprocess.check_output(['pactl', 'list', 'sink-inputs'], stderr=subprocess.DEVNULL,
-                                          env=dict(os.environ, LC_ALL='C'), timeout=3)
-        except (IOError, OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
-            return []
-        return sink_inputs_of(out.decode('utf-8', 'replace'), family(pid, parents()))
+        except (IOError, OSError):
+            return {}
+        out = pactl_sink_inputs()
+        names = restore_names(out)
+        return {i: names.get(i) for i in sink_inputs_of(out, family(pid, parents()))}
+
+
+def pactl_sink_inputs():
+    """`pactl list sink-inputs`, English headers whatever the system language."""
+    try:
+        out = subprocess.check_output(['pactl', 'list', 'sink-inputs'], stderr=subprocess.DEVNULL,
+                                      env=dict(os.environ, LC_ALL='C'), timeout=3)
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return ''
+    return out.decode('utf-8', 'replace')
+
+
+def restore_names(pactl_output):
+    """{sink input: module-stream-restore.id} - the name PulseAudio remembers
+    a mute for, e.g. "sink-input-by-application-name:pisak-symboler"."""
+    found, current = {}, None
+    for line in pactl_output.splitlines():
+        line = line.strip()
+        if line.startswith('Sink Input #'):
+            current = line[len('Sink Input #'):]
+        elif current and line.startswith('module-stream-restore.id = "'):
+            found[current] = line[len('module-stream-restore.id = "'):-1]
+    return found
+
+
+def load_muted():
+    try:
+        with open(MUTED_FILE) as f:
+            return set(json.load(f))
+    except (IOError, OSError, ValueError, TypeError):
+        return set()
+
+
+def save_muted(names):
+    try:
+        with open(MUTED_FILE, 'w') as f:
+            json.dump(sorted(names), f)
+    except (IOError, OSError) as e:
+        log.warning('muted: %s', e)
+
+
+# module-stream-restore.id prefix -> the stream property it is remembered by
+RESTORE_PROPERTIES = {'sink-input-by-application-name:': 'application.name',
+                      'sink-input-by-media-role:': 'media.role',
+                      'sink-input-by-application-id:': 'application.id'}
+FORGET_NAME = 'ap-wicero-odcisz'
+
+
+def forget(name):
+    """PulseAudio forgets the mute for `name`: a silent stream with that name
+    starts (muted by PulseAudio's memory) and is unmuted - remembered so."""
+    prop = next((RESTORE_PROPERTIES[p] + '=' + name[len(p):] for p in RESTORE_PROPERTIES
+                 if name.startswith(p)), None)
+    if prop is None or not shutil.which('paplay'):
+        return
+    player = run(['paplay', '--raw', '--rate=8000', '--channels=1', '--format=s16le',
+                  '--stream-name=' + FORGET_NAME, '--property=' + prop, SILENCE], wait=False)
+    if player is None:
+        return
+    try:
+        for _ in range(20):  # up to 2 s for the stream to appear
+            time.sleep(0.1)
+            out = pactl_sink_inputs()
+            sink_input = stream_named(out, FORGET_NAME)
+            if sink_input:
+                run(['pactl', 'set-sink-input-mute', sink_input, '0'])
+                return
+        log.warning('forget %s: no stream', name)
+    finally:
+        player.terminate()
+        player.wait()
+
+
+def stream_named(pactl_output, media_name):
+    current = None
+    for line in pactl_output.splitlines():
+        line = line.strip()
+        if line.startswith('Sink Input #'):
+            current = line[len('Sink Input #'):]
+        elif current and line == 'media.name = "%s"' % media_name:
+            return current
+    return None
 
 
 def parents():

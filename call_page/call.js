@@ -4,6 +4,7 @@
 // anywhere (the switch is a mouse click or a key) chooses - only after the
 // service said the question. Answered: the video of the LiveKit room; the
 // button does nothing during the call, only the other person ends it.
+// Calling out (stage 4): "Dzwonię: X…" without choices until the other person answers.
 // Plain JavaScript without newer syntax - older browsers on Ubuntu 20.04.
 (function () {
   'use strict';
@@ -78,6 +79,15 @@
   document.addEventListener('keydown', press, true);
   document.addEventListener('touchstart', press, true);
   document.addEventListener('contextmenu', function (e) { e.preventDefault(); }, true);
+
+  function showDialing() {
+    var s = state.settings || {};
+    document.body.style.background = s.backgroundColour || 'white';
+    el('ring').style.color = s.textColour || 'black';
+    el('choices').style.display = 'none';
+    el('question').style.flex = '1';
+    el('question').textContent = 'Dzwonię: ' + (state.name || '') + '…';
+  }
 
   // --- the call --------------------------------------------------------------
 
@@ -177,6 +187,8 @@
             round = next.round;
           }
           if (next.message) el('question').textContent = next.message;
+        } else if (next.phase === 'dialing') {
+          if (was !== 'dialing' || !el('question').textContent) showDialing();
         } else if (next.phase === 'call') {
           if (!room && next.url && next.token) connect();
           else if (!room) { showCall(); status('Łączę…'); }

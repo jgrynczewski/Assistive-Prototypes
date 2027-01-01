@@ -18,7 +18,8 @@ na komputerze deweloperskim) - do przetestowania na komputerze uzytkownika,
 patrz WICERO_PLAN.md.
 """
 
-import os, sys, time, threading, subprocess, logging
+import os, sys, time, threading, subprocess, logging, json
+import urllib2
 from cStringIO import StringIO
 
 import wx
@@ -41,6 +42,14 @@ NOTIFY_FIRST_DELAY = 15 * 1000      # pierwsze sprawdzenie po starcie AP [ms]
 NOTIFY_INTERVAL = 60 * 1000         # kolejne co minute [ms]
 WEEKLY_RETRY_SECONDS = 10 * 60      # Studio feedback: after a failure tried again this much later
 MAX_SENDERS = 5                     # plansza 2x3: 5 nadawcow + POWROT; wiecej - strony (INNE OSOBY)
+# The board of people: 4 places for them, ZADZWOŃ and POWRÓT (#80 stage 4)
+SENDER_PLACES = MAX_SENDERS - 1
+# Calling out: the "dzwonek" service (wicero_calls.py) places the call
+DIAL_URL = 'http://127.0.0.1:8790/dial'
+DIAL_TIMEOUT = 3
+CONFIRM_TEXT = u'%s. Zadzwonić?'    # the name in the nominative only
+DIAL_FAILED_TEXT = u'Nie udało się zadzwonić.'
+NOBODY_TO_CALL_TEXT = u'Nie masz do kogo zadzwonić.'
 
 # Modul Wicero otwarty (od planszy nadawcow do wyjscia z niej) - Notifier
 # wtedy nie oglasza: ani w trakcie filmu, ani przy czytaniu komentarza (T10)
@@ -112,40 +121,39 @@ class Board(board.Board):
 
 
 #=============================================================================
-class SendersBoard(Board):
-    """Nadawcy (imiona) + POWROT. More than MAX_SENDERS people: pages of 4
-    and INNE OSOBY - the next page, from the last back to the first
-    (ablelab-plany #127). A page change only relabels the buttons; scanning
-    is untouched."""
+class PeopleBoard(Board):
+    """People (names) on pages: `places` of them on the board, then `extra`
+    buttons and POWROT. More people than places: pages of places - 1 and
+    INNE OSOBY - the next page, from the last back to the first (ablelab-plany
+    #127). A page change only relabels the buttons; scanning is untouched."""
 
-    def __init__(self, parent, senders):
-        global ACTIVE
-        ACTIVE = True
-        background.pause('wicero')  # film YouTube w tle czeka (wznowienie w onExit)
-        self.senders = dict(('S%d' % i, s) for i, s in enumerate(senders))
-        self.pages = paging.pages(['S%d' % i for i in range(len(senders))], MAX_SENDERS)
+    def __init__(self, parent, people, places, extra=()):
+        self.people = dict(('S%d' % i, p) for i, p in enumerate(people))
+        self.places = places
+        self.pages = paging.pages(['S%d' % i for i in range(len(people))], places)
         self.page = 0
-        buttons = [{'key': key, 'text': self.senders[key]['name'],
-                    'speech': self.senders[key].get('say', self.senders[key]['name'])}
+        buttons = [{'key': key, 'text': self.people[key]['name'],
+                    'speech': self.people[key].get('say', self.people[key]['name'])}
                    for key in self.pages[0]]
         if len(self.pages) > 1:
             buttons.append({'key': 'INNE', 'text': u'INNE OSOBY', 'speech': u'Inne osoby'})
-        Board.__init__(self, parent, _fill(buttons, 6))
-        self.shown = False
+        while len(buttons) < places:
+            buttons.append({'key': 'PUSTE', 'bitmap': 'icons/modules/puste.png'})
+        Board.__init__(self, parent, _fill(buttons + list(extra), 6))
 
     def showPage(self, page):
-        """The people of `page` on the first MAX_SENDERS - 1 places (the
-        first page is always full, so they are all text buttons); a short
-        last page - empty places (PUSTE)."""
+        """The people of `page` on the first places - 1 places (the first page
+        is always full, so they are all text buttons); a short last page -
+        empty places (PUSTE)."""
         self.page = page % len(self.pages)
         keys = self.pages[self.page]
-        for place in range(MAX_SENDERS - 1):
+        for place in range(self.places - 1):
             b = self.buttonWindows[place]
             if place < len(keys):
                 key = keys[place]
-                sender = self.senders[key]
-                b.SetLabel(sender['name'])
-                self.speech[key] = sender.get('say', sender['name'])
+                person = self.people[key]
+                b.SetLabel(person['name'])
+                self.speech[key] = person.get('say', person['name'])
             else:
                 key = 'PUSTE'
                 b.SetLabel(u'')
@@ -154,6 +162,32 @@ class SendersBoard(Board):
             b.Refresh()
         self._clearHighlight()
         self.Layout()
+
+    def nextPage(self):
+        """INNE OSOBY: the page change is said first (also back from the last
+        to the first page), then scanning goes on from the start (reset before
+        onSelect)."""
+        self.stoper.Stop()
+        self.showPage(self.page + 1)
+        text = u'Strona %d z %d.' % (self.page + 1, len(self.pages))
+        # After one scanning step: "Inne osoby" read at the press is over (say()
+        # does not wait, two milena voices would overlap)
+        wx.CallLater(self.timeGap, lambda: self and say_then(
+            text, lambda: self and _resume(self)))
+
+
+#=============================================================================
+class SendersBoard(PeopleBoard):
+    """Nadawcy (imiona) + ZADZWOŃ + POWROT (#80 stage 4: calling from the
+    module Wicero, next to the films of the people)."""
+
+    def __init__(self, parent, senders):
+        global ACTIVE
+        ACTIVE = True
+        background.pause('wicero')  # film YouTube w tle czeka (wznowienie w onExit)
+        PeopleBoard.__init__(self, parent, senders, SENDER_PLACES,
+                             [{'key': 'ZADZWON', 'text': u'ZADZWOŃ', 'speech': u'Zadzwoń'}])
+        self.shown = False
 
     def Show(self, show=True):
         # Powrot z planszy typow / filmu (onExit dziecka): liczby nowych mogly
@@ -168,10 +202,10 @@ class SendersBoard(Board):
         if not self:  # okno zamkniete w trakcie zapytania
             return
         fresh = dict((s['conversationId'], s) for s in senders)
-        for key, sender in self.senders.items():
+        for key, sender in self.people.items():
             sender = fresh.get(sender['conversationId'])
             if sender:
-                self.senders[key] = sender
+                self.people[key] = sender
                 self.speech[key] = sender.get('say', sender['name'])
 
     def onExit(self):
@@ -183,19 +217,130 @@ class SendersBoard(Board):
 
     def onSelect(self, key):
         if key == 'INNE':
-            # The page change is said first (also back from the last to the first
-            # page), then scanning goes on from the start (reset before onSelect)
-            self.stoper.Stop()
-            self.showPage(self.page + 1)
-            text = u'Strona %d z %d.' % (self.page + 1, len(self.pages))
-            # After one scanning step: "Inne osoby" read at the press is over (say()
-            # does not wait, two milena voices would overlap)
-            wx.CallLater(self.timeGap, lambda: self and say_then(
-                text, lambda: self and _resume(self)))
+            self.nextPage()
             return
         self.stoper.Stop()
-        TypesBoard(self, self.senders[key]).Show(True)
+        if key == 'ZADZWON':
+            self._call()
+            return
+        TypesBoard(self, self.people[key]).Show(True)
         self.Hide()
+
+    def _call(self):
+        """ZADZWOŃ: the people who can be called (their names, as for PRZEŚLIJ)."""
+        def on_success(people):
+            if not self:
+                return
+            if not people:
+                say_then(NOBODY_TO_CALL_TEXT, lambda: self and _resume(self))
+                return
+            CallBoard(self, people).Show(True)
+            self.Hide()
+
+        def on_error(e):
+            if self:
+                say_then(error_text(e), lambda: self and _resume(self))
+
+        # Names only: "Mama, 2 nowe filmy" is for the films
+        run_in_thread(lambda: [{'name': p['name'], 'conversationId': p['conversationId']}
+                               for p in wicero_client.get_recipients()],
+                      on_success, on_error)
+
+
+#=============================================================================
+class CallBoard(PeopleBoard):
+    """ZADZWOŃ: who to call - the people + POWROT; a person - "X. Zadzwonić?"."""
+
+    def __init__(self, parent, people):
+        PeopleBoard.__init__(self, parent, people, MAX_SENDERS)
+
+    def onSelect(self, key):
+        if key == 'INNE':
+            self.nextPage()
+            return
+        self.stoper.Stop()
+        ConfirmCall(self, self.people[key]).Show(True)
+        self.Hide()
+
+
+#=============================================================================
+def dial(person):
+    """In a thread: the "dzwonek" service calls `person` -> True: it took it
+    (it then says "Dzwonię: X" and shows the call itself)."""
+    body = json.dumps({'conversationId': person['conversationId'], 'name': person['name']})
+    request = urllib2.Request(DIAL_URL, body, {'Content-Type': 'application/json'})
+    try:
+        response = urllib2.urlopen(request, timeout=DIAL_TIMEOUT)
+        return bool(json.loads(response.read()).get('ok'))
+    except Exception as e:  # no service, a call going on (409), anything: not called
+        _log.error('dial: %r', e)
+        return False
+
+
+class ConfirmCall(Board):
+    """"X. Zadzwonić?" (said first), then TAK / NIE scanned from TAK, each
+    said aloud (owner 2027-01-01: a call cannot be stopped, so it is
+    confirmed). TAK: the service calls, AP goes back to the board of people
+    of Wicero under the call; NIE: back to the people to call."""
+
+    columnsOnly = True
+
+    def __init__(self, parent, person):
+        self.person = person
+        self.ready = False   # presses count only after the question was said
+        self.calling = False
+        buttons = [{'key': 'TAK', 'text': u'TAK', 'speech': u'Tak'},
+                   {'key': 'NIE', 'text': u'NIE', 'speech': u'Nie'}]
+        Board.__init__(self, parent, buttons, rows=1, columns=2)
+        self.stoper.Stop()
+        say_then(CONFIRM_TEXT % person['name'], self._startScanning)
+
+    def createTop(self, vbox):
+        self.question = wx.StaticText(self, -1, CONFIRM_TEXT % self.person['name'], style=wx.ALIGN_CENTRE)
+        self.question.SetFont(wx.Font(self.tableFontSize, wx.SWISS, wx.NORMAL, wx.BOLD))
+        self.question.SetForegroundColour(self.textColour)
+        vbox.Add(self.question, proportion=1, flag=wx.ALIGN_CENTER | wx.ALL, border=self.xBorder)
+        return True
+
+    def _startScanning(self):
+        if not self:
+            return
+        self.ready = True
+        self.resetScanning()
+        _resume(self)
+
+    def onPress(self, event):
+        if not self.ready or self.calling:
+            return
+        Board.onPress(self, event)
+
+    def onSelect(self, key):
+        self.stoper.Stop()
+        if key != 'TAK':
+            self.onExit()
+            return
+        self.calling = True
+        person = self.person
+
+        def called(ok):
+            if not self:
+                return
+            if not ok:
+                self.calling = False
+                say_then(DIAL_FAILED_TEXT, lambda: self and self.onExit())
+                return
+            # Back to the board of people of Wicero; the call's window covers it
+            people = self.parent
+            self.onExit()
+            if people:
+                people.onExit()
+
+        def worker():
+            ok = dial(person)
+            wx.CallAfter(called, ok)
+        t = threading.Thread(target=worker)
+        t.daemon = True
+        t.start()
 
 
 #=============================================================================

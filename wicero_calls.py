@@ -148,6 +148,7 @@ VOICE_DIR = os.path.join(os.path.expanduser('~'), '.ap', 'ap-wicero-glos')
 MILENA = '/tmp/milena_say_out.wav'  # milena_say's file (its script, AP computer)
 WORDS = {'yes': u'TAK', 'no': u'NIE'}
 SPEECH_LOCK = threading.Lock()
+SPEECH_LOCK_WORDS = threading.Lock()
 
 
 def play(path, wait=True):
@@ -184,37 +185,44 @@ def speech(text, path):
     return True
 
 
-def say(text):
-    """Milena's voice, as everywhere in AP; waits until said. Each text its
-    own file (a question and a failure never share one)."""
+def remove(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def speech_file(text):
+    """`text` said into its own new file -> the path, or None."""
     path = os.path.join(VOICE_DIR, 'mowa-%s.wav' % binascii.hexlify(os.urandom(4)).decode())
     if shutil.which('paplay') and speech(text, path):
-        play(path)
-        try:
-            os.remove(path)
-        except OSError:
-            pass
-    else:
-        log.error('own voice not made - milena_say (may be muted in a call)')
-        run(['milena_say'] + text.split())
-
-
-def word_file(choice):
-    """TAK / NIE made ahead -> its file, or None (then made in the background:
-    never waited for while scanning)."""
-    path = os.path.join(VOICE_DIR, choice + '.wav')
-    if os.path.exists(path):
         return path
-    threading.Thread(target=speech, args=(WORDS[choice], path), daemon=True).start()
+    log.error('own voice not made: %s', text)
     return None
 
 
-def bell():
-    if shutil.which('paplay'):
-        play(BELL)
-    elif shutil.which('aplay'):
-        log.error('no paplay - the bell by aplay (may be muted in a call)')
-        run(['aplay', '-q', BELL])
+WORDS_BEING_MADE = set()
+
+
+def word_file(choice):
+    """TAK / NIE made ahead -> its file, or None (then made in the background,
+    once: never waited for while scanning)."""
+    path = os.path.join(VOICE_DIR, choice + '.wav')
+    if os.path.exists(path):
+        return path
+    with SPEECH_LOCK_WORDS:
+        if choice in WORDS_BEING_MADE:
+            return None
+        WORDS_BEING_MADE.add(choice)
+
+    def make():
+        try:
+            speech(WORDS[choice], path)
+        finally:
+            with SPEECH_LOCK_WORDS:
+                WORDS_BEING_MADE.discard(choice)
+    threading.Thread(target=make, daemon=True).start()
+    return None
 
 
 # --- the Wicero API ------------------------------------------------------------
@@ -610,13 +618,14 @@ class Call(object):
         self.join = None          # {url, token} once answered
         self.answer = None        # True / False from the page
         self.ended = False        # the page: the other person is gone / the room closed
-        self.scanned = 'yes'      # the page's highlighted choice (scanning starts at TAK)
+        self.asking = False       # the bell and the question are being said
+        self.round = 0            # questions said so far (the page then says its word again)
         self.over = False         # the server: the call ended (the caller gave up, hung up)
         self.lock = threading.Lock()
 
     def state(self):
         with self.lock:
-            answer = {'phase': self.phase, 'name': self.name, 'asked': self.asked,
+            answer = {'phase': self.phase, 'name': self.name, 'asked': self.asked, 'round': self.round,
                       'settings': self.settings, 'message': self.message}
             if self.phase == 'call' and self.join:
                 answer.update(url=self.join['url'], token=self.join['token'])
@@ -629,8 +638,9 @@ class Service(object):
         self.call = None
         self.handled = set()      # calls already rung here (a failed reject must not ring again)
         self.quiet = Quiet()
-        self.voice = threading.Lock()  # the bell and the question, or one scanned word
-        self.word = None               # the scanned word being said
+        # One speaker: each sound stops the one before; a press or the end stops it at once
+        self.sound = None
+        self.sound_lock = threading.Lock()  # held only to swap the player
         self.browser = Browser()
 
     # The page's requests (PageHandler); `key` - the page's own call
@@ -649,31 +659,42 @@ class Service(object):
         call = self._mine(key)
         if call and call.phase == 'ringing' and call.asked and call.answer is None:
             call.answer = bool(yes)
-            with self.voice:
-                self._quiet_word()  # the choice made: its word stops
+            self._silence()  # the choice made: the word or the question stops
 
     def page_scanned(self, key, choice):
-        """The page highlighted TAK / NIE: said aloud, as AP's scanning does -
-        not over the bell and the question."""
+        """The page highlighted TAK / NIE (or says it again after a question):
+        said aloud, as AP's scanning does - never over the bell and the question."""
         call = self._mine(key)
-        if not call or choice not in WORDS:
+        if not call or choice not in WORDS or call.phase != 'ringing' or not call.asked \
+                or call.answer is not None or call.asking:
             return
-        call.scanned = choice  # said after the question if dropped now
-        if call.phase != 'ringing' or not call.asked or call.answer is not None \
-                or not self.voice.acquire(False):
-            return
-        try:
-            self._quiet_word()
-            path = word_file(choice)
-            if path:
-                self.word = play(path, wait=False)
-        finally:
-            self.voice.release()
+        path = word_file(choice)
+        if path:
+            self._sound(path)
 
-    def _quiet_word(self):
-        if self.word is not None:
-            self.word.terminate()
-            self.word = None
+    def _sound(self, path):
+        """Play `path` (stopping what plays) -> its player."""
+        with self.sound_lock:
+            if self.sound is not None:
+                self.sound.terminate()
+            self.sound = play(path, wait=False)
+            return self.sound
+
+    def _silence(self):
+        with self.sound_lock:
+            if self.sound is not None:
+                self.sound.terminate()
+                self.sound = None
+
+    def _say_out(self, path, still=lambda: True):
+        """Play `path` to its end, or until `still()` turns False -> said whole."""
+        player = self._sound(path)
+        while player is not None and player.poll() is None:
+            if not still():
+                self._silence()
+                return False
+            time.sleep(0.05)
+        return True
 
     def page_ended(self, key):
         call = self._mine(key)
@@ -719,8 +740,7 @@ class Service(object):
                 self._talking(call)
         finally:
             call.phase = 'over'
-            with self.voice:
-                self._quiet_word()
+            self._silence()
             time.sleep(3 if call.message else 1)  # the page shows the end (or why)
             self.browser.close()
             self.quiet.stop()
@@ -759,24 +779,33 @@ class Service(object):
         else:
             log.error('accept failed: %s %s', call.id, answered)
             call.message = ACCEPT_FAILED_TEXT
-            with self.voice:  # not over a question still being said
-                self._quiet_word()
-                say(ACCEPT_FAILED_TEXT)
+            path = speech_file(ACCEPT_FAILED_TEXT)
+            if path:
+                self._say_out(path)
+                remove(path)
 
     def _ask(self, call):
-        while call.phase == 'ringing' and call.answer is None and clock() < call.deadline:
-            with self.voice:
-                self._quiet_word()
-                bell()
-                if call.answer is not None or call.phase != 'ringing':
+        def still():
+            return call.answer is None and call.phase == 'ringing'
+        question = speech_file(call.say)
+        try:
+            while still() and clock() < call.deadline:
+                call.asking = True
+                if self._say_out(BELL, still) and question:
+                    self._say_out(question, still)
+                call.asking = False
+                if not still():
                     return
-                say(call.say)
-            call.asked = True
-            self.page_scanned(call.key, call.scanned)  # the word highlighted now, heard
-            waited = 0
-            while waited < REPEAT_SECONDS and call.answer is None and call.phase == 'ringing':
-                time.sleep(0.5)
-                waited += 0.5
+                call.asked = True  # (no voice made: presses count all the same)
+                call.round += 1  # the page says its highlighted word again
+                waited = 0
+                while waited < REPEAT_SECONDS and still():
+                    time.sleep(0.5)
+                    waited += 0.5
+        finally:
+            call.asking = False
+            if question:
+                remove(question)
 
     def _page_up(self, call):
         """The page asks for its state every 0.3 s: up unless it never came or stopped."""

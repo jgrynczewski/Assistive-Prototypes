@@ -273,6 +273,7 @@ class ServiceTest(unittest.TestCase):
 
     def setUp(self):
         self.events = []
+        self.played, self.playing, self.stopped = [], set(), []
         self.status = 'ringing'
         self.service = wc.Service()
         self.service.browser = FakeBrowser()
@@ -280,8 +281,9 @@ class ServiceTest(unittest.TestCase):
         self.accept_fails = False
         patches = [
             mock.patch.object(wc, 'api', side_effect=self.api),
-            mock.patch.object(wc, 'bell'),
-            mock.patch.object(wc, 'say'),
+            mock.patch.object(wc, 'play', side_effect=self.play),
+            mock.patch.object(wc, 'speech_file', return_value='question.wav'),
+            mock.patch.object(wc, 'remove'),
             mock.patch.object(wc, 'read_parameters', return_value={'timeGap': '1000'}),
             mock.patch.object(wc, 'WATCH_SECONDS', 0.05),
             mock.patch.object(wc, 'REPEAT_SECONDS', 0.2),
@@ -290,6 +292,14 @@ class ServiceTest(unittest.TestCase):
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
+
+    def play(self, path, wait=True):
+        """Every sound ends at once - unless a test holds `self.playing`."""
+        self.played.append(path)
+        player = mock.Mock()
+        player.poll.side_effect = lambda: None if path in self.playing else 0
+        player.terminate.side_effect = lambda: self.stopped.append(path)
+        return player
 
     def api(self, method, endpoint, body=None, timeout=None):
         if method == 'POST':
@@ -321,25 +331,33 @@ class ServiceTest(unittest.TestCase):
             threading.Thread(target=ask, daemon=True).start()
         return t
 
-    def test_scanned_words_are_said_only_after_the_question_and_not_over_it(self):
-        said = []
-        with mock.patch.object(wc, 'word_file', side_effect=lambda c: c + '.wav'), \
-                mock.patch.object(wc, 'play', side_effect=lambda p, wait=True: said.append(p)):
+    def test_scanned_words_only_after_the_question_never_over_it(self):
+        with mock.patch.object(wc, 'word_file', side_effect=lambda c: c + '.wav'):
+            self.playing.add('question.wav')  # the question is being said
             t = self.ring_in_background()
-            self.wait_for(lambda: self.service.call is not None)
+            self.wait_for(lambda: 'question.wav' in self.played)
             key = self.service.call.key
-            self.service.page_scanned(key, 'yes')  # before the question: silent
+            self.service.page_scanned(key, 'yes')  # over the question: silent
+            self.playing.clear()
             self.wait_for(lambda: self.service.call.asked)
-            self.wait_for(lambda: said == ['yes.wav'])  # after the question: the word highlighted
             self.service.page_scanned(key, 'yes')
             self.service.page_scanned('other key', 'no')  # not this call's page
             self.service.page_scanned(key, 'maybe')
-            with self.service.voice:  # the bell and the question again
-                self.service.page_scanned(key, 'no')
+            self.assertEqual(self.service.call.round, 1)
             self.service.page_answer(key, False)
             t.join(3)
-        self.assertEqual(said, ['yes.wav', 'yes.wav'])
-        self.assertEqual(self.service.call, None)
+        self.assertEqual([p for p in self.played if p.endswith('s.wav')], ['yes.wav'])
+
+    def test_a_press_stops_the_question_at_once(self):
+        self.playing.add('question.wav')
+        t = self.ring_in_background()
+        self.wait_for(lambda: 'question.wav' in self.played)
+        call = self.service.call
+        call.asked = True  # a repeated question: presses count
+        self.service.page_answer(call.key, False)
+        self.assertIn('question.wav', self.stopped)  # not said to its end
+        t.join(3)
+        self.assertEqual(self.events, ['reject'])
 
     def wait_for(self, check, seconds=3):
         end = time.time() + seconds
@@ -410,7 +428,7 @@ class ServiceTest(unittest.TestCase):
         self.service.page_answer(call.key, True)
         self.wait_for(lambda: call.message == wc.ACCEPT_FAILED_TEXT)
         t.join(3)
-        wc.say.assert_any_call(wc.ACCEPT_FAILED_TEXT)
+        wc.speech_file.assert_any_call(wc.ACCEPT_FAILED_TEXT)
         self.assertEqual(self.service.quiet.log, ['start', 'stop'])
 
     def test_a_page_that_stops_asking_ends_the_ringing(self):

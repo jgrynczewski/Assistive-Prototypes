@@ -15,6 +15,7 @@
   var state = { phase: 'ringing' };
   var scanned = 'yes';         // highlighted choice
   var scanTimer = null;
+  var round = 0;               // the service's questions said: after each, our word again
   var chosen = false;
   var room = null;
   var goneTimer = null;
@@ -170,7 +171,11 @@
         state = next;
         if (next.phase === 'ringing') {
           if (was !== 'ringing' || !el('question').textContent) showRing();
-          if (next.asked && !chosen) startScanning();
+          if (next.asked && !chosen) {
+            if (!scanTimer) startScanning();                 // says its first word itself
+            else if (next.round !== round) post('/scanned', { choice: scanned });
+            round = next.round;
+          }
           if (next.message) el('question').textContent = next.message;
         } else if (next.phase === 'call') {
           if (!room && next.url && next.token) connect();

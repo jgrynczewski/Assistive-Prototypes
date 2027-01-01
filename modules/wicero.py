@@ -190,6 +190,45 @@ class SendersBoard(PeopleBoard):
         PeopleBoard.__init__(self, parent, senders, SENDER_PLACES,
                              [{'key': 'ZADZWON', 'text': u'ZADZWOŃ', 'speech': u'Zadzwoń'}])
         self.shown = False
+        self.holding = False  # AP called out: presses wait until the call's page covers AP
+
+    def callOut(self, person):
+        """TAK in ConfirmCall: this board is already back on the screen, and only
+        then the service is asked to call - its page opens over it (shown after
+        the page, this STAY_ON_TOP board would cover it - test 2027-01-01).
+        Scanning stands and presses do nothing until the page is up or the
+        call is over; a call that could not start is said here."""
+        self.stoper.Stop()
+        self.holding = True
+
+        def release():
+            if not self:
+                return
+            self.holding = False
+            self.resetScanning()
+            _resume(self)
+
+        def done(ok):
+            if not self:
+                return
+            if ok:
+                release()
+            else:
+                say_then(DIAL_FAILED_TEXT, release)
+
+        def worker():
+            ok = dial(person)
+            if ok:
+                wait_covered()
+            wx.CallAfter(done, ok)
+        t = threading.Thread(target=worker)
+        t.daemon = True
+        t.start()
+
+    def onPress(self, event):
+        if self.holding:
+            return
+        Board.onPress(self, event)
 
     def Show(self, show=True):
         # Powrot z planszy typow / filmu (onExit dziecka): liczby nowych mogly
@@ -283,7 +322,7 @@ def dial(person):
 def wait_covered():
     """In a thread, after dial(): until the call's page covers AP or the call
     is over (DIAL_COVER_SECONDS at most) - presses in between would act on
-    AP's silenced boards (owner: the button does nothing once AP calls)."""
+    AP's silenced board (owner: the button does nothing once AP calls)."""
     end = time.time() + DIAL_COVER_SECONDS
     while time.time() < end:
         try:
@@ -299,8 +338,8 @@ def wait_covered():
 class ConfirmCall(Board):
     """"X. Zadzwonić?" (said first), then TAK / NIE scanned from TAK, each
     said aloud (owner 2027-01-01: a call cannot be stopped, so it is
-    confirmed). TAK: the service calls, AP goes back to the board of people
-    of Wicero under the call; NIE: back to the people to call."""
+    confirmed). TAK: AP goes back to the board of people of Wicero, which
+    has the service call (SendersBoard.callOut); NIE: back to the people to call."""
 
     columnsOnly = True
 
@@ -339,29 +378,12 @@ class ConfirmCall(Board):
             self.onExit()
             return
         self.calling = True
-        person = self.person
-
-        def called(ok):
-            if not self:
-                return
-            if not ok:
-                self.calling = False
-                say_then(DIAL_FAILED_TEXT, lambda: self and self.onExit())
-                return
-            # Back to the board of people of Wicero; the call's window covers it
-            people = self.parent
-            self.onExit()
-            if people:
-                people.onExit()
-
-        def worker():
-            ok = dial(person)
-            if ok:
-                wait_covered()  # presses still swallowed here (calling)
-            wx.CallAfter(called, ok)
-        t = threading.Thread(target=worker)
-        t.daemon = True
-        t.start()
+        # Back to the board of people of Wicero first; it asks the service to call
+        people = self.parent
+        senders = people.parent
+        self.onExit()
+        people.onExit()
+        senders.callOut(self.person)
 
 
 #=============================================================================

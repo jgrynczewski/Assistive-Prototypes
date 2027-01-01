@@ -810,7 +810,6 @@ class Service(object):
                 found = self._who_rings(demo)
                 demo = False
                 if found and found['callId'] not in self.handled:
-                    self.handled.add(found['callId'])  # rung here once, whatever happens
                     self.ring(found)
             except Exception:
                 log.exception('loop')
@@ -828,9 +827,10 @@ class Service(object):
 
     def ring(self, found):
         call = Call(found, page_settings(read_parameters()))
-        if not self._take(call):  # AP is calling out just now
+        if not self._take(call):  # AP is calling out just now: the next look rings it
             log.info('rings while calling out: %s', call.id)
             return
+        self.handled.add(call.id)  # rung here once, whatever happens
         log.info('rings: %s (%s s)', call.id, int(call.deadline - clock()))
         self.quiet.start()
         try:

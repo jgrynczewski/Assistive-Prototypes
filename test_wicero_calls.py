@@ -485,7 +485,8 @@ class ServiceTest(unittest.TestCase):
                 raise Stop()
             return answers.pop()
         with mock.patch.object(self.service, '_who_rings', side_effect=who), \
-                mock.patch.object(self.service, 'ring') as ring, \
+                mock.patch.object(self.service, 'ring',  # ring() marks the call rung
+                                  side_effect=lambda found: self.service.handled.add(found['callId'])) as ring, \
                 mock.patch.object(wc, 'POLL_SECONDS', 0):
             with self.assertRaises(Stop):
                 self.service.forever()
@@ -638,6 +639,7 @@ class DialTest(ServiceTest):
         self.assertFalse(self.service.dial('conv2', u'Tata'))
         self.service.ring(dict(FOUND))  # somebody rings meanwhile: not rung over it
         self.assertEqual(self.service.call.name, u'Mama')
+        self.assertNotIn('c1', self.service.handled)  # ... but rung at a later look
         self.status = 'rejected'
         self.over()
 

@@ -584,7 +584,12 @@ def browser_command(url, which=shutil.which, home=os.path.expanduser('~'),
                     'user_pref("media.autoplay.default", 0);\n'
                     'user_pref("browser.shell.checkDefaultBrowser", false);\n'
                     'user_pref("browser.sessionstore.resume_from_crash", false);\n'
-                    'user_pref("datareporting.policy.dataSubmissionEnabled", false);\n')
+                    'user_pref("datareporting.policy.dataSubmissionEnabled", false);\n'
+                    # The browser is closed by force after each call; after 3 such
+                    # "crashed while starting" Firefox asks about Troubleshoot Mode
+                    # instead of the page (2027-01-01) - never ask, count from 0
+                    'user_pref("toolkit.startup.max_resumed_crashes", -1);\n'
+                    'user_pref("toolkit.startup.recent_crashes", 0);\n')
         return [path, '--kiosk', '--no-remote', '--profile', profile, url]
     return None
 

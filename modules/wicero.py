@@ -28,6 +28,7 @@ import wicero_client
 import kompan_client
 import notices
 import paging
+import studio_feedback
 from modules import youtube2, board, background, kompan
 # Wspolne z modulem Gra (modules/board.py); nazwy zostaja - uzywaja ich
 # nowe.py (wicero.say) i youtube2.py (PRZESLIJ)
@@ -38,6 +39,7 @@ _log = logging.getLogger('wicero')
 VIEWED_FRACTION = 0.85              # obejrzany = 85% dlugosci (jak _isRealEnd w youtube2)
 NOTIFY_FIRST_DELAY = 15 * 1000      # pierwsze sprawdzenie po starcie AP [ms]
 NOTIFY_INTERVAL = 60 * 1000         # kolejne co minute [ms]
+WEEKLY_RETRY_SECONDS = 10 * 60      # Studio feedback: after a failure tried again this much later
 MAX_SENDERS = 5                     # plansza 2x3: 5 nadawcow + POWROT; wiecej - strony (INNE OSOBY)
 
 # Modul Wicero otwarty (od planszy nadawcow do wyjscia z niej) - Notifier
@@ -564,6 +566,8 @@ class Notifier(wx.EvtHandler):
     def __init__(self):
         wx.EvtHandler.__init__(self)
         self.startup = True
+        self.weeklyNext = 0  # studio feedback: not looked at before this time
+        self.weeklyDone = False  # ... looked at in this start of AP
         self.busy = False
         self.pending = []        # [(zrodlo, tekst)] - czekaja na wyjscie z modulu zrodla
         self.wicero = os.path.exists(wicero_client.TOKEN_FILE)
@@ -633,6 +637,8 @@ class Notifier(wx.EvtHandler):
                 if not queue:
                     queue = fetch()
                     self.startup = False
+                    if self.wicero:
+                        self._weekly()
                 # Results of work done in the background (e.g. a published poem).
                 # Held ones stay in notices, never in self.pending - pending
                 # stops fetch(), and Wicero / Kompan must still be announced
@@ -652,6 +658,26 @@ class Notifier(wx.EvtHandler):
         t = threading.Thread(target=worker)
         t.daemon = True
         t.start()
+
+    def _weekly(self):
+        """AbleLab Studio: on Monday one sentence about the user's works
+        (studio_feedback, ablelab-plany #117); said like other background results.
+        Looked at once per start of AP (someone is at the computer then; AP left
+        on overnight says nothing at midnight - the next start tells it); a
+        failure (no network yet) is tried again WEEKLY_RETRY_SECONDS later.
+        This week told already: no request."""
+        now = time.time()
+        if self.weeklyDone or now < self.weeklyNext:
+            return
+        self.weeklyNext = now + WEEKLY_RETRY_SECONDS
+        try:
+            text = studio_feedback.check(wicero_client.my_works)
+        except Exception as e:  # offline, broken file - tried again later
+            _log.error('studio feedback: %s %s', getattr(e, 'kind', type(e).__name__), getattr(e, 'message', e))
+            return
+        self.weeklyDone = True
+        if text:
+            notices.add(text)
 
 
 #=============================================================================

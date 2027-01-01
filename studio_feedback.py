@@ -37,8 +37,9 @@ def week_monday(today):
 
 
 def due(state, today):
-    """This week not told yet (the Monday it was told for is kept)."""
-    return (state or {}).get('monday') != week_monday(today).isoformat()
+    """This week not told yet (the Monday it was told for is kept). A week
+    before the kept one (a clock gone back after boot) - not due either."""
+    return week_monday(today).isoformat() > ((state or {}).get('monday') or '')
 
 
 def _count(value):
@@ -109,8 +110,16 @@ def sentence(before, after, last_week=True):
     return start + u', '.join(parts) + u'.'
 
 
+def _days_since(day, today):
+    """Days from the kept day (RRRR-MM-DD) to today; None - no day / broken."""
+    try:
+        return (today - datetime.datetime.strptime(day, '%Y-%m-%d').date()).days
+    except (TypeError, ValueError):
+        return None
+
+
 def load_state(path=STATE_FILE):
-    """{"monday": "RRRR-MM-DD", "totals": {...}} or None (no file, broken file)."""
+    """{"monday": "RRRR-MM-DD", "day": "RRRR-MM-DD", "totals": {...}} or None (no file, broken file)."""
     if not os.path.exists(path):
         return None
     try:
@@ -145,14 +154,17 @@ def check(my_works, today=None, path=STATE_FILE):
     The totals are written down when the sentence is handed to the announcer,
     not when it is heard: a hard power-off in the seconds between loses that
     one sentence (accepted - the next Monday tells the week after)."""
-    monday = week_monday(today or datetime.date.today())
+    today = today or datetime.date.today()
     state = load_state(path)
-    if not due(state, monday):
+    if not due(state, today):
         return None
     now = totals(my_works())
     text = None
     if state and isinstance(state.get('totals'), dict):
-        last_week = state.get('monday') == (monday - datetime.timedelta(days=7)).isoformat()
+        # "W zeszłym tygodniu" only when the totals are about a week old
+        # (the day they were taken is kept; any other gap - "Od ostatniego razu")
+        last_week = _days_since(state.get('day'), today) in (6, 7, 8)
         text = sentence(state['totals'], now, last_week)
-    save_state({'monday': monday.isoformat(), 'totals': now}, path)
+    save_state({'monday': week_monday(today).isoformat(), 'day': today.isoformat(),
+                'totals': now}, path)
     return text

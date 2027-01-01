@@ -66,6 +66,30 @@ class QuietTest(unittest.TestCase):
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+class VoiceTest(unittest.TestCase):
+    def test_speech_uses_milena_say_with_its_own_file_and_does_not_play(self):
+        script = os.path.join(HERE, '.test_milena_say')
+        with open(script, 'w') as f:
+            f.write('#!/bin/bash\necho "$*" | piper --output_file /tmp/milena_say_out.wav\n'
+                    'aplay -q /tmp/milena_say_out.wav 2>/dev/null\n')
+        self.addCleanup(os.remove, script)
+        ran = []
+        with mock.patch.object(wc.shutil, 'which', return_value=script), \
+                mock.patch.object(wc.subprocess, 'call', side_effect=lambda a, **k: ran.append(a)), \
+                mock.patch.object(wc.os, 'makedirs'), \
+                mock.patch.object(wc.os.path, 'exists', return_value=False):
+            wc.speech(u'Dzwoni Ala.', '/home/x/.ap/ap-wicero-glos/mowa.wav')
+        code = ran[0][2]
+        self.assertIn('--output_file /home/x/.ap/ap-wicero-glos/mowa.wav', code)
+        self.assertNotIn('aplay', code)
+        self.assertEqual(ran[0][3:], ['milena_say', u'Dzwoni', u'Ala.'])
+
+    def test_own_sounds_under_own_name(self):
+        with mock.patch.object(wc, 'run') as run:
+            wc.play('/x.wav')
+        self.assertIn('--property=application.name=ap-wicero-dzwonek', run.call_args[0][0])
+
+
 class QuietStopTest(unittest.TestCase):
     def setUp(self):
         self.file = os.path.join(HERE, '.test_muted.json')
@@ -290,6 +314,24 @@ class ServiceTest(unittest.TestCase):
                     time_sleep(0.02)
             threading.Thread(target=ask, daemon=True).start()
         return t
+
+    def test_scanned_words_are_said_only_after_the_question_and_not_over_it(self):
+        said = []
+        with mock.patch.object(wc, 'word_file', side_effect=lambda c: c + '.wav'), \
+                mock.patch.object(wc, 'play', side_effect=lambda p, wait=True: said.append(p)):
+            t = self.ring_in_background()
+            self.wait_for(lambda: self.service.call is not None)
+            key = self.service.call.key
+            self.service.page_scanned(key, 'yes')  # before the question: silent
+            self.wait_for(lambda: self.service.call.asked)
+            self.service.page_scanned(key, 'yes')
+            self.service.page_scanned('other key', 'no')  # not this call's page
+            self.service.page_scanned(key, 'maybe')
+            with self.service.voice:  # the bell and the question again
+                self.service.page_scanned(key, 'no')
+            self.service.page_answer(key, False)
+            t.join(3)
+        self.assertEqual(said, ['yes.wav'])
 
     def wait_for(self, check, seconds=3):
         end = time.time() + seconds

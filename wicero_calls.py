@@ -11,8 +11,9 @@ PISAK or a game:
 - somebody rings: AP falls silent (its sounds muted, its announcer holds -
   CALL_FLAG), a film or music in smplayer pauses, the browser opens on top of
   everything with "Dzwoni X. Odebrać?", the bell and the question every
-  REPEAT_SECONDS; NIE / TAK by scanning, starting from NIE, presses counted
-  only after the question was said;
+  REPEAT_SECONDS; TAK / NIE by scanning, starting from TAK (owner 2027-01-01,
+  #229), each highlighted word said aloud, presses counted only after the
+  question was said;
 - TAK: the service answers the call (accept) and the same page shows the
   video; "alive" every ALIVE_SECONDS; the other person ends the call - the
   browser closes and everything is as it was;
@@ -139,16 +140,66 @@ def run(args, wait=True):
         return None
 
 
+# The service's own sounds: under its own PulseAudio name (never muted by
+# Quiet, whose mutes of "aplay" / "paplay" in AP would otherwise hit them too)
+# and its own speech files (milena_say writes one shared file, AP speaks too)
+VOICE_NAME = 'ap-wicero-dzwonek'
+VOICE_DIR = os.path.join(os.path.expanduser('~'), '.ap', 'ap-wicero-glos')
+MILENA = '/tmp/milena_say_out.wav'  # milena_say's file (its script, AP computer)
+WORDS = {'yes': u'TAK', 'no': u'NIE'}
+
+
+def play(path, wait=True):
+    return run(['paplay', '--property=application.name=' + VOICE_NAME, path], wait=wait)
+
+
+def speech(text, path):
+    """`text` in milena_say's voice into `path` (its own script, with its own
+    file instead of the shared one and without playing) -> True when made."""
+    script_path = shutil.which('milena_say')
+    try:
+        with open(script_path) as f:
+            script = f.read()
+    except (TypeError, IOError, OSError):
+        return False
+    if MILENA not in script:
+        return False
+    lines = [line for line in script.replace(MILENA, path).splitlines()
+             if not line.strip().startswith(('aplay', 'paplay'))]
+    try:
+        os.makedirs(VOICE_DIR, exist_ok=True)
+        if os.path.exists(path):
+            os.remove(path)
+        subprocess.call(['bash', '-c', '\n'.join(lines), 'milena_say'] + text.split(),
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log.warning('speech: %s', e)
+        return False
+    return os.path.exists(path)
+
+
 def say(text):
     """Milena's voice, as everywhere in AP; waits until said."""
-    run(['milena_say'] + text.split())
+    path = os.path.join(VOICE_DIR, 'mowa.wav')
+    if shutil.which('paplay') and speech(text, path):
+        play(path)
+    else:
+        run(['milena_say'] + text.split())
+
+
+def word_file(choice):
+    """TAK / NIE said once ahead (speaking them takes ~1 s) -> its file or None."""
+    path = os.path.join(VOICE_DIR, choice + '.wav')
+    if os.path.exists(path) or speech(WORDS[choice], path):
+        return path
+    return None
 
 
 def bell():
-    for player in (['paplay', BELL], ['aplay', '-q', BELL]):
-        if shutil.which(player[0]):
-            run(player)
-            return
+    if shutil.which('paplay'):
+        play(BELL)
+    elif shutil.which('aplay'):
+        run(['aplay', '-q', BELL])
 
 
 # --- the Wicero API ------------------------------------------------------------
@@ -562,6 +613,8 @@ class Service(object):
         self.call = None
         self.handled = set()      # calls already rung here (a failed reject must not ring again)
         self.quiet = Quiet()
+        self.voice = threading.Lock()  # the bell and the question, or one scanned word
+        self.word = None               # the scanned word being said
         self.browser = Browser()
 
     # The page's requests (PageHandler); `key` - the page's own call
@@ -580,6 +633,26 @@ class Service(object):
         call = self._mine(key)
         if call and call.phase == 'ringing' and call.asked and call.answer is None:
             call.answer = bool(yes)
+
+    def page_scanned(self, key, choice):
+        """The page highlighted TAK / NIE: said aloud, as AP's scanning does -
+        not over the bell and the question."""
+        call = self._mine(key)
+        if not call or call.phase != 'ringing' or not call.asked or call.answer is not None \
+                or choice not in WORDS or not self.voice.acquire(False):
+            return
+        try:
+            self._quiet_word()
+            path = word_file(choice)
+            if path:
+                self.word = play(path, wait=False)
+        finally:
+            self.voice.release()
+
+    def _quiet_word(self):
+        if self.word is not None:
+            self.word.terminate()
+            self.word = None
 
     def page_ended(self, key):
         call = self._mine(key)
@@ -667,10 +740,12 @@ class Service(object):
 
     def _ask(self, call):
         while call.phase == 'ringing' and call.answer is None and clock() < call.deadline:
-            bell()
-            if call.answer is not None or call.phase != 'ringing':
-                return
-            say(call.say)
+            with self.voice:
+                self._quiet_word()
+                bell()
+                if call.answer is not None or call.phase != 'ringing':
+                    return
+                say(call.say)
             call.asked = True
             waited = 0
             while waited < REPEAT_SECONDS and call.answer is None and call.phase == 'ringing':
@@ -794,6 +869,8 @@ def handler_for(service):
                 body = {}
             if self.path == '/answer':
                 service.page_answer(key, body.get('yes'))
+            elif self.path == '/scanned':
+                service.page_scanned(key, body.get('choice'))
             elif self.path == '/ended':
                 service.page_ended(key)
             else:
@@ -834,6 +911,7 @@ def main():
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))  # before anything starts a player
     service = Service(demo)
     service.quiet.stop()  # a flag or a mute left by a broken run
+    threading.Thread(target=lambda: [word_file(c) for c in WORDS], daemon=True).start()
     try:
         server = PageServer(('127.0.0.1', PORT), handler_for(service))
     except OSError:

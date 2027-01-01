@@ -1,5 +1,6 @@
 // The call page of AP (ablelab-plany #80, stage 3), served by wicero_calls.py.
-// Ringing: "Dzwoni X. Odebrać?" with NIE / TAK scanned from NIE, a press
+// Ringing: "Dzwoni X. Odebrać?" with TAK / NIE scanned from TAK (each word said
+// aloud by the service, as AP's scanning does), a press
 // anywhere (the switch is a mouse click or a key) chooses - only after the
 // service said the question. Answered: the video of the LiveKit room; the
 // button does nothing during the call, only the other person ends it.
@@ -12,7 +13,7 @@
 
   var el = function (id) { return document.getElementById(id); };
   var state = { phase: 'ringing' };
-  var scanned = 'no';          // highlighted choice
+  var scanned = 'yes';         // highlighted choice
   var scanTimer = null;
   var chosen = false;
   var room = null;
@@ -51,11 +52,13 @@
 
   function startScanning() {
     if (scanTimer) return;
-    scanned = 'no';  // always from NIE (owner 2026-12-11)
+    scanned = 'yes';  // from TAK (owner 2027-01-01, #229; was NIE)
     highlight();
+    post('/scanned', { choice: scanned });
     scanTimer = setInterval(function () {
       scanned = scanned === 'no' ? 'yes' : 'no';
       highlight();
+      post('/scanned', { choice: scanned });
     }, (state.settings && state.settings.timeGap) || 2500);
   }
 

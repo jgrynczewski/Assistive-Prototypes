@@ -279,7 +279,7 @@ Decyzja wymaga posłuchania jak Piper czyta każdy wariant z prawdziwym tekstem.
 
 Osobna usługa `wicero_calls.py` (Python 3), uruchamiana przez `ablelab/uruchom_ap.sh`, gdy jest `.wicero_token`; jedna na komputer. Działa niezależnie od AP, także gdy AP czeka na PISAK albo grę (decyzje właściciela w #80).
 
-- Co 5 s pyta API `GET /v1/calls/ringing`. Ktoś dzwoni: AP cichnie (dźwięki procesu AP wyciszone w PulseAudio, zwiastun czeka - plik `/tmp/ap_wicero_call`), smplayer pauzuje, przeglądarka na cały ekran: dzwonek, „Dzwoni X. Odebrać?”, NIE / TAK skanowane od NIE (szybkość i kolory z `parameters`), naciśnięcia liczą się po pytaniu; pytanie co 15 s, do 60 s.
+- Co 5 s pyta API `GET /v1/calls/ringing`. Ktoś dzwoni: AP cichnie (dźwięki procesu AP wyciszone w PulseAudio, zwiastun czeka - plik `/tmp/ap_wicero_call`), smplayer pauzuje, przeglądarka na cały ekran: dzwonek, „Dzwoni X. Odebrać?”, TAK / NIE skanowane od TAK, każde podświetlone słowo czytane na głos (#229; szybkość i kolory z `parameters`). Dzwonek mówi własnymi plikami i pod własną nazwą w PulseAudio (`ap-wicero-dzwonek`), więc wyciszanie AP go nie dotyka, naciśnięcia liczą się po pytaniu; pytanie co 15 s, do 60 s.
 - TAK: usługa odbiera (klucz urządzenia), strona pokazuje obraz; „alive” co 30 s; rozłącza tylko rozmówca, przycisk nic nie robi. Po rozmowie przeglądarka się zamyka, wszystko jest jak było.
 - NIE albo brak odpowiedzi: przeglądarka się zamyka. Nieodebrane AP mówi raz („Nieodebrane połączenie: X.”) w zwykłych zapowiedziach, także po starcie.
 - Kamera: `callCamera=on` w `parameters` (zmiana w `parameters.local`).

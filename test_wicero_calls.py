@@ -33,6 +33,7 @@ PACTL = """Sink Input #41
 \t\tapplication.process.id = "1234"
 \t\tmodule-stream-restore.id = "sink-input-by-application-name:ALSA plug-in [python2.7]"
 Sink Input #42
+\tMute: yes
 \tProperties:
 \t\tmedia.name = "ap-wicero-odcisz"
 \t\tapplication.process.id = "999"
@@ -56,8 +57,9 @@ class QuietTest(unittest.TestCase):
         self.assertEqual(wc.restore_names(PACTL), {
             '41': 'sink-input-by-application-name:ALSA plug-in [python2.7]',
             '42': 'sink-input-by-application-name:pisak-symboler'})
-        self.assertEqual(wc.stream_named(PACTL, 'ap-wicero-odcisz'), '42')
-        self.assertIsNone(wc.stream_named(PACTL, 'other'))
+        self.assertEqual(wc.stream_of(PACTL, 999), ('42', True))
+        self.assertEqual(wc.stream_of(PACTL, 1234), ('41', False))
+        self.assertIsNone(wc.stream_of(PACTL, 5))
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -74,7 +76,7 @@ class QuietStopTest(unittest.TestCase):
         name = 'sink-input-by-application-name:pisak-symboler'
         with mock.patch.object(wc.Quiet, '_ap_sink_inputs', return_value={'7': name}), \
                 mock.patch.object(wc, 'run', side_effect=lambda args, wait=True: muted.append(args[-2:]) or True), \
-                mock.patch.object(wc, 'forget', side_effect=forgotten.append), \
+                mock.patch.object(wc, 'forget', side_effect=lambda n: forgotten.append(n) or True), \
                 mock.patch.object(wc, 'MUTED_FILE', self.file), \
                 mock.patch.object(wc, 'CALL_FLAG', os.path.join(HERE, '.test_call_flag')), \
                 mock.patch.object(wc.Quiet, '_keep'):
@@ -88,42 +90,62 @@ class QuietStopTest(unittest.TestCase):
         self.assertEqual(forgotten, [name])  # its sound may have ended during the call
 
     def test_names_left_by_a_broken_run_are_forgotten_at_start(self):
-        name = 'sink-input-by-media-role:event'
-        forgotten = []
+        done, failed = 'sink-input-by-media-role:event', 'sink-input-by-application-name:x'
         with mock.patch.object(wc, 'MUTED_FILE', self.file), \
-                mock.patch.object(wc, 'forget', side_effect=forgotten.append), \
+                mock.patch.object(wc, 'forget', side_effect=lambda n: n == done), \
                 mock.patch.object(wc, 'run'), \
                 mock.patch.object(wc, 'CALL_FLAG', os.path.join(HERE, '.test_call_flag')):
-            wc.save_muted({name})
+            wc.save_muted({done, failed})
             wc.Quiet().stop()
-        self.assertEqual(forgotten, [name])
+            self.assertEqual(wc.load_muted(), {failed})  # PulseAudio not up yet: tried next time
 
-    def test_forget_plays_silence_by_that_name_and_unmutes_it(self):
+    def forget(self, name, replies):
+        """forget() with each fresh stream muted or not as in `replies`."""
         calls = []
+        replies = list(replies)
 
         class Player(object):
+            pid = 999
+
             def terminate(self):
                 calls.append('terminate')
 
             def wait(self):
                 pass
 
+        def pactl():
+            return PACTL.replace('Mute: yes', 'Mute: yes' if replies[0] else 'Mute: no')
+
         def run(args, wait=True):
             calls.append(args)
+            if args[0] == 'pactl':
+                replies.pop(0)
             return Player()
         with mock.patch.object(wc, 'run', side_effect=run), \
                 mock.patch.object(wc.shutil, 'which', return_value='/usr/bin/paplay'), \
-                mock.patch.object(wc, 'pactl_sink_inputs', return_value=PACTL), \
+                mock.patch.object(wc, 'pactl_sink_inputs', side_effect=pactl), \
                 mock.patch.object(wc.time, 'sleep'):
-            wc.forget('sink-input-by-application-name:pisak-symboler')
+            return wc.forget(name), calls
+
+    def test_forget_plays_silence_by_that_name_until_it_starts_unmuted(self):
+        done, calls = self.forget('sink-input-by-application-name:pisak-symboler', [True, False])
+        self.assertTrue(done)
         self.assertIn('--property=application.name=pisak-symboler', calls[0])
-        self.assertIn('--stream-name=ap-wicero-odcisz', calls[0])
         self.assertEqual(calls[1], ['pactl', 'set-sink-input-mute', '42', '0'])
+        self.assertEqual(calls[2], 'terminate')
+        self.assertEqual(calls[3][0], 'paplay')  # checked again: a fresh stream is unmuted
         self.assertEqual(calls[-1], 'terminate')
-        calls[:] = []
-        with mock.patch.object(wc, 'run', side_effect=run):
-            wc.forget('source-output-by-application-name:x')  # not a sound going out
-        self.assertEqual(calls, [])
+
+    def test_forget_gives_up_and_keeps_the_name(self):
+        done, calls = self.forget('sink-input-by-media-name:beep', [True, True, True, True])
+        self.assertFalse(done)
+        self.assertIn('--stream-name=beep', calls[0])
+        self.assertEqual(calls.count('terminate'), wc.FORGET_TRIES)
+
+    def test_forget_skips_what_is_not_a_sound_going_out(self):
+        with mock.patch.object(wc, 'run') as run:
+            self.assertTrue(wc.forget('source-output-by-application-name:x'))
+        run.assert_not_called()
 
 
 class BrowserTest(unittest.TestCase):

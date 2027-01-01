@@ -235,9 +235,8 @@ class Quiet(object):
             for sink_input in self.muted:
                 run(['pactl', 'set-sink-input-mute', sink_input, '0'])
             self.muted = []
-            for name in self.names | load_muted():  # also those of a broken run
-                forget(name)
-            self.names = set()
+            # also those of a broken run; a name not forgotten now waits for the next time
+            self.names = {name for name in self.names | load_muted() if not forget(name)}
             save_muted(self.names)
         if self.smplayer:
             run(['smplayer', '-send-action', 'play'])
@@ -309,43 +308,64 @@ def save_muted(names):
 # module-stream-restore.id prefix -> the stream property it is remembered by
 RESTORE_PROPERTIES = {'sink-input-by-application-name:': 'application.name',
                       'sink-input-by-media-role:': 'media.role',
-                      'sink-input-by-application-id:': 'application.id'}
+                      'sink-input-by-application-id:': 'application.id',
+                      'sink-input-by-media-name:': 'media.name'}
 FORGET_NAME = 'ap-wicero-odcisz'
+FORGET_TRIES = 3
 
 
 def forget(name):
-    """PulseAudio forgets the mute for `name`: a silent stream with that name
-    starts (muted by PulseAudio's memory) and is unmuted - remembered so."""
-    prop = next((RESTORE_PROPERTIES[p] + '=' + name[len(p):] for p in RESTORE_PROPERTIES
+    """PulseAudio forgets the mute for `name` -> True when done. A silent
+    stream with that name starts (muted by PulseAudio's memory) and is
+    unmuted - remembered so; done only when a fresh one starts unmuted."""
+    prop = next(((RESTORE_PROPERTIES[p], name[len(p):]) for p in RESTORE_PROPERTIES
                  if name.startswith(p)), None)
-    if prop is None or not shutil.which('paplay'):
-        return
-    player = run(['paplay', '--raw', '--rate=8000', '--channels=1', '--format=s16le',
-                  '--stream-name=' + FORGET_NAME, '--property=' + prop, SILENCE], wait=False)
-    if player is None:
-        return
-    try:
-        for _ in range(20):  # up to 2 s for the stream to appear
-            time.sleep(0.1)
-            out = pactl_sink_inputs()
-            sink_input = stream_named(out, FORGET_NAME)
-            if sink_input:
-                run(['pactl', 'set-sink-input-mute', sink_input, '0'])
-                return
-        log.warning('forget %s: no stream', name)
-    finally:
-        player.terminate()
-        player.wait()
+    if prop is None:
+        log.warning('forget %s: unknown kind', name)
+        return True  # nothing to do with it: not kept for ever
+    if not shutil.which('paplay'):
+        return False
+    key, value = prop
+    stream_name = value if key == 'media.name' else FORGET_NAME
+    for _ in range(FORGET_TRIES):
+        player = run(['paplay', '--raw', '--rate=8000', '--channels=1', '--format=s16le',
+                      '--stream-name=' + stream_name, '--property=%s=%s' % (key, value), SILENCE],
+                     wait=False)
+        if player is None:
+            return False
+        try:
+            found = None
+            for _ in range(20):  # up to 2 s for the stream to appear
+                time.sleep(0.1)
+                found = stream_of(pactl_sink_inputs(), player.pid)
+                if found:
+                    break
+            if not found:
+                log.warning('forget %s: no stream', name)
+                return False  # PulseAudio not up yet: next time
+            sink_input, muted = found
+            if not muted:
+                return True
+            run(['pactl', 'set-sink-input-mute', sink_input, '0'])
+            time.sleep(0.5)  # PulseAudio saves it a moment later
+        finally:
+            player.terminate()
+            player.wait()
+    log.warning('forget %s: still muted', name)
+    return False
 
 
-def stream_named(pactl_output, media_name):
-    current = None
+def stream_of(pactl_output, pid):
+    """(sink input, muted) of the process `pid`, None when it has no stream."""
+    current, muted = None, None
     for line in pactl_output.splitlines():
         line = line.strip()
         if line.startswith('Sink Input #'):
-            current = line[len('Sink Input #'):]
-        elif current and line == 'media.name = "%s"' % media_name:
-            return current
+            current, muted = line[len('Sink Input #'):], None
+        elif line.startswith('Mute:'):
+            muted = line.split(':', 1)[1].strip() == 'yes'
+        elif current and line.replace(' ', '') == 'application.process.id="%s"' % pid:
+            return current, bool(muted)
     return None
 
 

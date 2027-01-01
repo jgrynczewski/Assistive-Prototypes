@@ -335,7 +335,7 @@ class PageServerTest(unittest.TestCase):
                 return e.code
 
         self.assertEqual(answer(dict(host, Origin='https://evil.example', **{'X-Call-Key': service.call.key})), 403)
-        self.assertEqual(answer({'Host': 'evil.example:8765', 'X-Call-Key': service.call.key}), 403)
+        self.assertEqual(answer({'Host': 'evil.example:8790', 'X-Call-Key': service.call.key}), 403)
         self.assertEqual(answer(host), 200)  # no key: accepted as a request, but nothing happens
         self.assertIsNone(service.call.answer)
         self.assertEqual(answer(dict(host, **{'X-Call-Key': service.call.key})), 200)

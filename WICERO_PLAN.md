@@ -283,7 +283,7 @@ Osobna usługa `wicero_calls.py` (Python 3), uruchamiana przez `ablelab/uruchom_
 - TAK: usługa odbiera (klucz urządzenia), strona pokazuje obraz; „alive” co 30 s; rozłącza tylko rozmówca, przycisk nic nie robi. Po rozmowie przeglądarka się zamyka, wszystko jest jak było.
 - NIE albo brak odpowiedzi: przeglądarka się zamyka. Nieodebrane AP mówi raz („Nieodebrane połączenie: X.”) w zwykłych zapowiedziach, także po starcie.
 - Kamera: `callCamera=on` w `parameters` (zmiana w `parameters.local`).
-- Strona: `call_page/` (podawana przez usługę na `127.0.0.1:8765`), log: `wicero_calls.log`, podgląd bez API: `python3 wicero_calls.py --demo`.
+- Strona: `call_page/` (podawana przez usługę na `127.0.0.1:8790`), log: `wicero_calls.log`, podgląd bez API: `python3 wicero_calls.py --demo`.
 - Znane ograniczenie: okno na wierzchu PISAKa i gier do sprawdzenia na komputerze; rozwiązania dla przypadków, gdzie to nie działa - #225.
 
 ## Do zrobienia później

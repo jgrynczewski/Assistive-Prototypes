@@ -28,6 +28,7 @@ import wicero_client
 import kompan_client
 import notices
 import paging
+import studio_feedback
 from modules import youtube2, board, background, kompan
 # Wspolne z modulem Gra (modules/board.py); nazwy zostaja - uzywaja ich
 # nowe.py (wicero.say) i youtube2.py (PRZESLIJ)
@@ -624,6 +625,8 @@ class Notifier(wx.EvtHandler):
                 if not queue:
                     queue = fetch()
                     self.startup = False
+                    if startup and self.wicero:
+                        self._weekly()
                 # Results of work done in the background (e.g. a published poem).
                 # Held ones stay in notices, never in self.pending - pending
                 # stops fetch(), and Wicero / Kompan must still be announced
@@ -643,6 +646,17 @@ class Notifier(wx.EvtHandler):
         t = threading.Thread(target=worker)
         t.daemon = True
         t.start()
+
+    def _weekly(self):
+        """AbleLab Studio: on Monday one sentence about the user's works
+        (studio_feedback, ablelab-plany #117); said like other background results."""
+        try:
+            text = studio_feedback.check(wicero_client.my_works)
+        except Exception as e:  # offline, broken file - the next start asks again
+            _log.error('studio feedback: %s %s', getattr(e, 'kind', type(e).__name__), getattr(e, 'message', e))
+            return
+        if text:
+            notices.add(text)
 
 
 #=============================================================================

@@ -91,7 +91,8 @@ class VoiceTest(unittest.TestCase):
         thread.assert_called_once()
 
     def test_own_sounds_under_own_name(self):
-        with mock.patch.object(wc, 'run') as run:
+        with mock.patch.object(wc, 'run') as run, \
+                mock.patch.object(wc.shutil, 'which', return_value='/usr/bin/paplay'):
             wc.play('/x.wav')
         self.assertIn('--property=application.name=ap-wicero-dzwonek', run.call_args[0][0])
 

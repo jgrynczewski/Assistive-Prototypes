@@ -287,7 +287,7 @@ class cwiczenia(wx.Frame):
 
                 obiekty_wyrazow = [ ]
                 self.wyrazy_w_kolejnosci = [ ]
-                gdzie_poprawne = np.random.randint( 0, self.numberOfExtraWords, 1 )[ 0 ]
+                gdzie_poprawne = np.random.randint( 0, self.numberOfExtraWords + 1, 1 )[ 0 ]  # high is exclusive: all 4 rows (#48)
 
                 for i, j in enumerate( self.extraWords ):
                         be = bt.GenButton( self, -1, j )

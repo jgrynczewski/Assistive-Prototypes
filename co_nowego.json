@@ -94,5 +94,13 @@
  {"id": "2027-01-01-wicero-zadzwon",
   "data": "2027-01-01",
   "tekst": "W Wicero jest nowy przycisk ZADZWOŃ. Wybierz osobę i potwierdź TAK, a AP do niej zadzwoni. Gdy ktoś nie odbierze przez pół minuty, usłyszysz, że nie odbiera.",
-  "wymaga": "wicero"}
+  "wymaga": "wicero"},
+ {"id": "2027-01-02-kompan-wiersz-w-odpowiedzi",
+  "data": "2027-01-02",
+  "tekst": "Gdy ktoś odpisze, że chętnie przeczyta Twój wiersz, Kompan od razu zaproponuje jego wysłanie. Wystarczy jeden wybór, a wiersz poleci w odpowiedzi.",
+  "wymaga": "kompan"},
+ {"id": "2027-01-02-kompan-tak-nie",
+  "data": "2027-01-02",
+  "tekst": "Gdy żadna propozycja Kompana nie pasuje, naciśnij dwa razy Inne propozycje. Kompan zada proste pytania tak albo nie i razem znajdziecie, o co chodzi.",
+  "wymaga": "kompan"}
 ]
